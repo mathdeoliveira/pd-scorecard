@@ -13,10 +13,10 @@ from pdscore.impact import (
     _approve_top,
     approval_at_same_risk,
     break_even_rate,
+    cutoff_comparison,
     profit,
     strategy_curve,
     swap_set,
-    vintage_curves,
 )
 
 
@@ -62,12 +62,14 @@ def test_strategy_curve_and_same_risk() -> None:
     assert full["bad_rate_new"][0] == pytest.approx(full["bad_rate_old"][0])
 
 
-def test_vintage_curves_are_cumulative(data: pl.DataFrame) -> None:
-    v = vintage_curves(data)
-    for _, part in v.group_by("vintage"):
-        values = part.sort("mob")["ever90"].to_list()
-        assert values == sorted(values)
-        assert values[2] == 0.0  # nobody reaches 90 days past due before month 4
+def test_cutoff_by_cost_beats_ks() -> None:
+    rng = np.random.default_rng(3)
+    pd_ = rng.beta(1.2, 12, 8_000)
+    y = (rng.random(8_000) < pd_).astype(np.int64)
+    ks, best = cutoff_comparison(y, np.ones(8_000), pd_, ImpactParams(lgd=0.6, margin=0.2))
+    assert ks.rule == "maximum KS"
+    assert best.profit >= ks.profit
+    assert 0.2 < ks.approval < best.approval < 1
 
 
 def test_study_headlines(study: Study) -> None:
@@ -79,6 +81,12 @@ def test_study_headlines(study: Study) -> None:
     assert len(study.challengers) == 3
     assert study.pricing_oot["grade"].to_list() == sorted(study.pricing_oot["grade"].to_list())
     assert study.log.entries[0].stage == "data"
+    assert study.provisions["stage"].to_list() == [1, 2, 3]
+    s = study.provision_summary
+    assert 0 < s.provision_rate < 0.5
+    assert s.coverage_90 > 1  # provision covers more than the 90+ balance
+    assert study.vintage_report.height == 24
+    assert {b.sample for b in study.roll_backtest} == {"development", "out of time"}
 
 
 def test_cli_build_writes_artifacts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -106,6 +114,7 @@ def test_charts_render(study: Study, tmp_path: Path) -> None:
         ("calibration.png", report.plot_calibration),
         ("strategy.png", report.plot_strategy_curve),
         ("vintages.png", report.plot_vintages),
+        ("rolls.png", report.plot_roll_rates),
     ):
         plot(study, tmp_path / name)
         assert (tmp_path / name).stat().st_size > 10_000

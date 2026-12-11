@@ -249,8 +249,10 @@ def plot_vintages(
     study: Study,
     path: str | Path | None = None,
     title: str | None = "Vintage curves: the last six vintages run worse",
+    metric: str = "ever90",
 ) -> Any:
-    """Ever-90 by month on book, one line per vintage."""
+    """A delinquency rate (``ever30``, ``ever90`` or ``over90``) by month on book, one line
+    per vintage."""
     plt = _pyplot()
     v = study.vintages
     oot = _oot_start(study)
@@ -261,7 +263,7 @@ def plot_vintages(
         label = "out-of-time vintages" if is_oot else "development vintages"
         ax.plot(
             part["mob"],
-            part["ever90"] * 100,
+            part[metric] * 100,
             color=BLUE if is_oot else CONTEXT,
             linewidth=2 if is_oot else 1.2,
             label=None if label in seen else label,
@@ -269,9 +271,50 @@ def plot_vintages(
         )
         seen.add(label)
     ax.set_xlabel("month on book")
-    ax.set_ylabel("loans ever 90+ days past due (%)")
+    kind, days = metric[:-2], metric[-2:]
+    ax.set_ylabel(f"loans {kind} {days}+ days past due (%)")
     ax.set_xticks(range(1, 13))
     ax.legend(loc="upper left")
+    if title:
+        ax.set_title(title)
+    return _save(fig, path)
+
+
+def plot_roll_rates(
+    study: Study,
+    path: str | Path | None = None,
+    title: str | None = "Roll rates: where each bucket goes the next month",
+) -> Any:
+    """Month-to-month transition matrix between delinquency buckets, as a heat map."""
+    from matplotlib.colors import LinearSegmentedColormap
+
+    from pdscore.data import BUCKETS
+
+    plt = _pyplot()
+    m = study.roll_rates * 100
+    cmap = LinearSegmentedColormap.from_list("blue", ["#ffffff", "#cfe3fa", BLUE, "#0b3d78"])
+    fig, ax = plt.subplots(figsize=(6.4, 4.4))
+    ax.imshow(m, cmap=cmap, vmin=0, vmax=100)
+    ax.grid(False)
+    for i in range(m.shape[0]):
+        for j in range(m.shape[1]):
+            ax.text(
+                j,
+                i,
+                f"{m[i, j]:.0f}%" if m[i, j] >= 0.5 else "·",
+                ha="center",
+                va="center",
+                fontsize=10,
+                color="white" if m[i, j] > 55 else TEXT,
+            )
+    labels = [f"{b} dpd" if b not in ("current", "90+") else b for b in BUCKETS]
+    ax.set_xticks(range(len(BUCKETS)), labels)
+    ax.set_yticks(range(len(BUCKETS)), labels)
+    ax.set_xlabel("bucket next month")
+    ax.set_ylabel("bucket this month")
+    ax.tick_params(length=0)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_visible(False)
     if title:
         ax.set_title(title)
     return _save(fig, path)

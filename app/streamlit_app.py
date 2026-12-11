@@ -18,6 +18,12 @@ pages = [
         url_path="calibration",
     ),
     st.Page(
+        "pages/portfolio.py",
+        title="Portfolio and provisions",
+        icon=":material/stacked_line_chart:",
+        url_path="portfolio",
+    ),
+    st.Page(
         "pages/impact.py", title="Business impact", icon=":material/trending_up:", url_path="impact"
     ),
     st.Page(

@@ -11,15 +11,30 @@ from pdscore.challengers import ChallengerResult, run_challengers
 from pdscore.data import Split, generate_applications, split_samples
 from pdscore.decisions import DecisionLog
 from pdscore.impact import (
+    CutoffChoice,
     ImpactParams,
     SwapSet,
     approval_at_same_risk,
+    cutoff_comparison,
     pricing_table,
     strategy_curve,
     swap_set,
-    vintage_curves,
 )
 from pdscore.model import PDModel, build_model
+from pdscore.performance import (
+    RollBacktest,
+    performance_curves,
+    roll_backtest,
+    roll_rate_matrix,
+    vintage_table,
+)
+from pdscore.provisions import (
+    ProvisionParams,
+    ProvisionSummary,
+    portfolio_snapshot,
+    provision_table,
+    summarize,
+)
 from pdscore.validation import (
     Interval,
     SampleMetrics,
@@ -52,7 +67,17 @@ class Study:
     swap: SwapSet
     same_risk_approval: float
     pricing_oot: pl.DataFrame
+    #: Ever 30, ever 90 and over 90 by vintage and month on book.
     vintages: pl.DataFrame
+    #: FPD, ever and over rates per vintage: the monthly vintage report.
+    vintage_report: pl.DataFrame
+    #: Month-to-month roll rates between delinquency buckets, development vintages.
+    roll_rates: np.ndarray
+    roll_backtest: tuple[RollBacktest, ...]
+    cutoffs: tuple[CutoffChoice, ...]
+    #: Provision (PDD) by stage on the loans still open at the last vintage's month end.
+    provisions: pl.DataFrame
+    provision_summary: ProvisionSummary
     params: ImpactParams
 
 
@@ -107,6 +132,10 @@ def run_study(
     pricing = pricing_table(
         pred_oot["grade"], pd_oot, y_oot, amount, true_oot, model.scale.labels, p
     )
+    cutoffs = tuple(cutoff_comparison(y_oot, amount, pd_oot, p))
+    roll = roll_rate_matrix(dev)
+    backtest = tuple(roll_backtest(dev, {"development": dev, "out of time": oot}))
+    snapshot = portfolio_snapshot(booked, model.pd(booked), roll, params=ProvisionParams(p.lgd))
     return Study(
         data=data,
         split=split,
@@ -123,7 +152,13 @@ def run_study(
         swap=swap,
         same_risk_approval=same_risk,
         pricing_oot=pricing,
-        vintages=vintage_curves(data),
+        vintages=performance_curves(data),
+        vintage_report=vintage_table(data),
+        roll_rates=roll,
+        roll_backtest=backtest,
+        cutoffs=cutoffs,
+        provisions=provision_table(snapshot),
+        provision_summary=summarize(snapshot, ProvisionParams(p.lgd)),
         params=p,
     )
 
@@ -150,6 +185,11 @@ def stability(seeds: tuple[int, ...] = (42, *range(1, 20)), n: int = 72_000) -> 
             "profit_change": st.swap.profit_new / st.swap.profit_old - 1,
             "same_risk_approval": st.same_risk_approval,
             "grades_failing": int((~st.calibration_oot["passes"]).sum()),
+            "provision_rate": st.provision_summary.provision_rate,
+            "coverage_90": st.provision_summary.coverage_90,
+            "roll_30_60": float(st.roll_rates[2, 3]),
+            "ks_cutoff_approval": st.cutoffs[0].approval,
+            "ks_cutoff_loss": 1 - st.cutoffs[0].profit / st.cutoffs[1].profit,
         }
         for c in st.challengers:
             row[f"{c.name}_accepted"] = c.accepted

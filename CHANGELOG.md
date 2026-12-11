@@ -11,9 +11,16 @@ First public version.
 - Validation: Gini and KS with bootstrap intervals, Brier, log-loss, Jeffreys test by
   grade, PSI, Gini by vintage.
 - Machine-learning challengers judged by a rule logged before scoring.
-- Business impact: strategy curve, swap set, approval at equal risk, break-even rate and
-  expected loss by grade; stability across 20 synthetic datasets.
+- Business impact: strategy curve, swap set, approval at equal risk, cut-off at maximum KS
+  against the cut-off with the best simulated result, break-even rate and expected loss by
+  grade; stability across 20 synthetic datasets.
+- Portfolio performance: monthly delinquency buckets for the first 12 months on book, FPD30,
+  Ever and Over 30/60/90 by month on book, vintage report and curves, roll-rate matrix as a
+  Markov chain with an out-of-time backtest.
+- Provisions (PDD) by stage, simplified from IFRS 9 and CMN Resolution 4,966: 12-month PD
+  in stage 1, lifetime PD from roll rates in stage 2, PD 1 in stage 3.
 - Reason codes, template and Claude writers (English and Brazilian Portuguese), replay of
   recorded answers, faithfulness check and planted-error test of the check.
-- Streamlit interface: model, calibration and price, business impact, explain a decision.
+- Streamlit interface: model, calibration and price, portfolio and provisions, business impact,
+  explain a decision.
 - CLI `pdscore`, case study script, CI on Python 3.12 and 3.13.

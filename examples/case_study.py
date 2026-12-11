@@ -99,6 +99,99 @@ def calibration_section(study: Study) -> list[str]:
     ]
 
 
+def portfolio_section(study: Study) -> list[str]:
+    from pdscore.performance import roll_rate_table
+
+    v = study.vintage_report
+    oot_start = study.split.oot["vintage"].min()
+    groups = v.with_columns(
+        pl.when(pl.col("vintage") >= oot_start)
+        .then(pl.lit("out of time (last 6)"))
+        .otherwise(pl.lit("development (first 18)"))
+        .alias("vintages")
+    )
+    cols = ["fpd30", "ever30_m3", "ever30_m6", "ever90_m6", "ever90_m12", "over90_m12"]
+    summary = (
+        groups.group_by("vintages")
+        .agg(pl.col("loans").sum(), *[(pl.col(c) * pl.col("loans")).sum() for c in cols])
+        .with_columns(pl.col(c) / pl.col("loans") for c in cols)
+        .sort("vintages")
+        .select(
+            "vintages",
+            pl.col("loans").map_elements(lambda x: f"{x:,}", return_dtype=pl.String),
+            *[pl.col(c).map_elements(pct, return_dtype=pl.String) for c in cols],
+        )
+        .rename(
+            {
+                "fpd30": "FPD30",
+                "ever30_m3": "Ever30 MOB3",
+                "ever30_m6": "Ever30 MOB6",
+                "ever90_m6": "Ever90 MOB6",
+                "ever90_m12": "Ever90 MOB12 (target)",
+                "over90_m12": "Over90 MOB12",
+            }
+        )
+    )
+    rolls = roll_rate_table(study.roll_rates).with_columns(
+        pl.exclude("from").map_elements(lambda x: pct(x, 0), return_dtype=pl.String)
+    )
+    bt = study.roll_backtest
+    prov = study.provisions.select(
+        pl.col("stage").cast(pl.String),
+        pl.col("loans").map_elements(lambda x: f"{x:,}", return_dtype=pl.String),
+        pl.col("share_of_balance").map_elements(pct, return_dtype=pl.String).alias("% of balance"),
+        pl.col("pd").map_elements(pct, return_dtype=pl.String).alias("PD used"),
+        pl.col("provision_rate")
+        .map_elements(pct, return_dtype=pl.String)
+        .alias("provision / balance"),
+    )
+    s = study.provision_summary
+    return [
+        "## Portfolio performance and provisions",
+        "",
+        "Every booked loan has its delinquency bucket at each of its first 12 month ends "
+        "(current, 1-30, 31-60, 61-90, 90+ days past due). *Ever* counts a loan once it "
+        "touched the bucket; *over* is the month-end photograph, so loans that cured leave it.",
+        "",
+        md_table(summary),
+        "",
+        "Early indicators (FPD30, Ever30 at MOB 3) move with the 12-month target, months "
+        "before it can be read: the out-of-time vintages show the downturn in their first "
+        "quarter on book.",
+        "",
+        "Roll rates of the development vintages (share of each bucket that moves to each "
+        "bucket the next month):",
+        "",
+        md_table(rolls),
+        "",
+        "![Roll rates](img/roll_rates.png)",
+        "",
+        "Read as a Markov chain, the matrix projects Over90 at MOB 12 from the bucket mix at "
+        "MOB 3: "
+        + "; ".join(
+            f"{b.sample}: projected {pct(b.projected_over90)}, observed {pct(b.observed_over90)}"
+            for b in bt
+        )
+        + ". Development roll rates under-project the downturn: they assume the roll stays "
+        "stable, which is exactly what a downturn breaks.",
+        "",
+        "Provision (PDD) on the loans open at the last month end, in stages as in IFRS 9 and "
+        "CMN Resolution 4,966 (simplified: stage 2 from 31 days past due, stage 3 above 90; "
+        f"no discounting or scenarios; LGD {pct(study.params.lgd, 0)}):",
+        "",
+        md_table(prov),
+        "",
+        f"* Provision / balance: **{pct(s.provision_rate)}**; balance over 90 days: "
+        f"{pct(s.over90_balance_share)}; coverage of the 90+ balance: "
+        f"**{s.coverage_90:.1f}x**.",
+        f"* Stage 1 uses the model's 12-month PD. With the true PD, which only synthetic data "
+        f"reveal, the stage-1 provision would be {s.stage1_gap / s.provision:+.1%} of the "
+        "total provision higher: the calibration gap of the downturn vintages shows up as "
+        "under-provisioning.",
+        "",
+    ]
+
+
 def challengers_section(study: Study) -> list[str]:
     rows = [
         {
@@ -156,6 +249,14 @@ def impact_section(study: Study) -> list[str]:
         "against the bureau ranking.",
         f"* Holding the bureau ranking's default rate, the scorecard approves up to "
         f"**{pct(study.same_risk_approval, 0)}** instead of {pct(s.approval, 0)}.",
+        *[
+            f"* Cut-off at {c.rule}: approves {pct(c.approval, 0)} (PD up to "
+            f"{pct(c.pd_cutoff)}), default rate {pct(c.bad_rate, 2)}."
+            for c in study.cutoffs
+        ],
+        f"* The KS cut-off leaves {1 - study.cutoffs[0].profit / study.cutoffs[1].profit:.0%} "
+        "of the simulated result on the table. KS measures separation; the cut-off comes "
+        "from the cost of each error.",
         "",
         "![Strategy curve](img/strategy_curve.png)",
         "",
@@ -210,6 +311,23 @@ def stability_section(table: pl.DataFrame) -> list[str]:
         {
             "result": "Grades failing the Jeffreys test out of time",
             "median (min to max)": span("grades_failing", "{:.0f}"),
+        },
+        {
+            "result": "Roll rate 31-60 to 61-90 days past due",
+            "median (min to max)": span("roll_30_60", "{:.0%}"),
+        },
+        {
+            "result": "Approval at the maximum-KS cut-off",
+            "median (min to max)": span("ks_cutoff_approval", "{:.0%}"),
+        },
+        {
+            "result": "Simulated result lost by cutting at maximum KS",
+            "median (min to max)": span("ks_cutoff_loss", "{:.0%}"),
+        },
+        {"result": "Provision / balance", "median (min to max)": p("provision_rate")},
+        {
+            "result": "Coverage of the 90+ balance",
+            "median (min to max)": span("coverage_90", "{:.1f}x"),
         },
     ] + [
         {
@@ -280,6 +398,7 @@ def main() -> None:
     report.plot_calibration(study, IMG / "calibration_oot.png")
     report.plot_strategy_curve(study, IMG / "strategy_curve.png")
     report.plot_vintages(study, IMG / "vintage_curves.png")
+    report.plot_roll_rates(study, IMG / "roll_rates.png")
     study.log.write(DOCS / "decisions.md")
     table = stability()
     table.write_csv(DOCS / "stability.csv")
@@ -296,6 +415,7 @@ def main() -> None:
         "",
         *metrics_section(study),
         *calibration_section(study),
+        *portfolio_section(study),
         *challengers_section(study),
         *impact_section(study),
         *stability_section(table),

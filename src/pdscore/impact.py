@@ -8,6 +8,7 @@ already grants, which ones would each model keep?".
 * **Strategy curve:** approval rate against bad rate and profit, for the new model and for
   the incumbent ranking (the bureau score).
 * **Swap set:** at a fixed approval rate, who enters and who leaves when the model changes.
+* **Cut-off:** maximum KS against maximum simulated result.
 * **Pricing and provisioning:** break-even rate and 12-month expected loss by grade, using
   the predicted PD, the observed default rate and (synthetic data only) the true PD. A PD
   that ranks well but sits at the wrong level prices every grade wrong.
@@ -191,16 +192,39 @@ def pricing_table(
     return out
 
 
-def vintage_curves(frame: pl.DataFrame, max_mob: int = 12) -> pl.DataFrame:
-    """Cumulative share of loans that reached 90 days past due by month on book.
+@dataclass(frozen=True)
+class CutoffChoice:
+    rule: str
+    approval: float
+    pd_cutoff: float
+    bad_rate: float
+    profit: float
 
-    One row per vintage and month on book; the usual "ever 90+" vintage curve.
+
+def cutoff_comparison(
+    y: np.ndarray, amount: np.ndarray, pd: np.ndarray, params: ImpactParams | None = None
+) -> list[CutoffChoice]:
+    """Where the cut-off lands if it maximises KS, and if it maximises the simulated result.
+
+    KS is a diagnostic of separation; it knows nothing about margin or loss. The second rule
+    gives each error its cost: a good loan declined loses its margin, a bad loan approved
+    loses LGD.
     """
-    booked = frame.filter(pl.col("booked"))
-    rows = []
-    for (v,), part in booked.group_by("vintage", maintain_order=True):
-        n = part.height
-        mob = part["mob_bad"].fill_null(99).to_numpy()
-        for k in range(1, max_mob + 1):
-            rows.append({"vintage": v, "mob": k, "ever90": float(np.sum(mob <= k) / n)})
-    return pl.DataFrame(rows).sort("vintage", "mob")
+    p = params or ImpactParams()
+    order = np.argsort(pd, kind="mergesort")
+    yy = np.asarray(y, dtype=bool)[order]
+    gain = np.cumsum(np.asarray(amount)[order] * np.where(yy, -p.lgd, p.margin))
+    goods = np.cumsum(~yy) / max(int((~yy).sum()), 1)
+    bads = np.cumsum(yy) / max(int(yy.sum()), 1)
+    n = len(yy)
+    sorted_pd = np.asarray(pd)[order]
+
+    def choice(rule: str, k: int) -> CutoffChoice:
+        return CutoffChoice(
+            rule, k / n, float(sorted_pd[k - 1]), float(yy[:k].mean()), float(gain[k - 1])
+        )
+
+    return [
+        choice("maximum KS", int(np.argmax(goods - bads)) + 1),
+        choice("maximum simulated result", int(np.argmax(gain)) + 1),
+    ]

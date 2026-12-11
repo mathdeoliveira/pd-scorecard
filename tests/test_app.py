@@ -39,6 +39,16 @@ def test_calibration_page(app_test: Callable[[str], Any]) -> None:
     assert len(at.dataframe) == 2
 
 
+def test_portfolio_page(app_test: Callable[[str], Any]) -> None:
+    at = app_test("portfolio.py")
+    assert at.title[0].value == "Portfolio and provisions"
+    assert at.metric[0].value.endswith("%")
+    at.slider[0].set_value(12).run()
+    at.slider[1].set_value(0.80).run()
+    assert not at.exception
+    assert at.metric[-1].value.endswith("x")
+
+
 def test_impact_page(app_test: Callable[[str], Any]) -> None:
     at = app_test("impact.py")
     at.slider[0].set_value(0.70).run()

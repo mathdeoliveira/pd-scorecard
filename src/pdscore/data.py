@@ -60,6 +60,23 @@ FEATURES: tuple[str, ...] = (
 #: Columns that only a synthetic dataset has. Never use them as features.
 ORACLE: tuple[str, ...] = ("true_pd",)
 
+#: Delinquency buckets at each month end, by days past due. ``dpd_m1`` to ``dpd_m12`` hold
+#: the bucket index (0 to 4) of each booked loan in its first 12 months on book.
+BUCKETS: tuple[str, ...] = ("current", "1-30", "31-60", "61-90", "90+")
+PERFORMANCE_MONTHS = 12
+DPD_COLUMNS: tuple[str, ...] = tuple(f"dpd_m{k}" for k in range(1, PERFORMANCE_MONTHS + 1))
+
+# Monthly moves of a delinquent loan that does not reach 90+ (rows: from 1-30, 31-60, 61-90;
+# columns: to current, 1-30, 31-60, 61-90). Loans that do default follow a forced path.
+_DELINQUENT_MOVES = np.array(
+    [
+        [0.50, 0.20, 0.30, 0.00],
+        [0.35, 0.15, 0.15, 0.35],
+        [0.50, 0.20, 0.15, 0.15],
+    ]
+)
+_CURE_FROM_90 = 0.04  # monthly chance a 90+ loan is brought current (payment or renegotiation)
+
 
 @dataclass(frozen=True)
 class LegacyPolicy:
@@ -77,6 +94,42 @@ def _sigmoid(x: np.ndarray) -> np.ndarray:
 def _add_months(start: date, k: int) -> date:
     y, m = divmod(start.month - 1 + k, 12)
     return date(start.year + y, m + 1, 1)
+
+
+def delinquency_paths(
+    bad: np.ndarray, mob_bad: np.ndarray, true_pd: np.ndarray, rng: np.random.Generator
+) -> np.ndarray:
+    """Bucket of every loan at the end of months on book 1 to 12.
+
+    A current loan misses an installment with a monthly chance that grows with its PD; a late
+    loan then cures, stays or rolls one bucket. Loans flagged ``bad`` walk 1-30, 31-60, 61-90
+    and reach 90+ exactly at ``mob_bad``; a few 90+ loans are later brought current, so the
+    over-90 rate at month 12 sits below the ever-90 rate.
+    """
+    n = len(bad)
+    enter = np.clip(true_pd / 8.0, 0.002, 0.08)
+    cum = np.cumsum(_DELINQUENT_MOVES, axis=1)
+    state = np.zeros(n, dtype=np.int8)
+    paths = np.zeros((n, PERFORMANCE_MONTHS), dtype=np.int8)
+    start = mob_bad - 3  # month on book of the first missed installment, for bad loans
+    for t in range(PERFORMANCE_MONTHS):
+        mob = t + 1
+        u = rng.random(n)
+        new = state.copy()
+        new[(state == 0) & (u < enter)] = 1
+        for s in (1, 2, 3):
+            idx = state == s
+            new[idx] = np.minimum(np.searchsorted(cum[s - 1], u[idx], side="right"), 3).astype(
+                np.int8
+            )
+        in90 = state == 4
+        new[in90] = np.where(u[in90] < _CURE_FROM_90, 0, 4)
+        new[bad & (mob == start - 1)] = 0
+        on_path = bad & (mob >= start) & (mob <= mob_bad)
+        new[on_path] = (mob - start[on_path] + 1).astype(np.int8)
+        state = new
+        paths[:, t] = state
+    return paths
 
 
 def macro_factor(month_index: np.ndarray, months: int) -> np.ndarray:
@@ -97,9 +150,10 @@ def generate_applications(
 ) -> pl.DataFrame:
     """Draw ``n`` applications spread over ``months`` monthly vintages.
 
-    Outcomes (``bad_12m``, ``fpd30``, ``mob_bad``) are filled only where ``booked`` is true.
-    ``bad_12m`` means the loan reached 90 days past due within its first 12 months on book;
-    ``mob_bad`` is the month on book when that happened.
+    Outcomes are filled only where ``booked`` is true. ``bad_12m`` means the loan reached 90+
+    days past due within its first 12 months on book (ever 90 at month 12), ``mob_bad`` is the
+    month on book when that happened, ``fpd30`` flags a first payment default, and
+    ``dpd_m1`` to ``dpd_m12`` hold the delinquency bucket at each month end (see ``BUCKETS``).
     """
     if n <= 0:
         raise ValueError("n must be positive")
@@ -181,7 +235,9 @@ def generate_applications(
     # Month on book when the loan first reached 90 days past due (earliest is month 4).
     mob_weights = 0.85 ** np.arange(9)
     mob_bad = np.where(bad, 4 + rng.choice(9, size=n, p=mob_weights / mob_weights.sum()), 0)
-    fpd30 = np.where(bad, rng.random(n) < 0.40, rng.random(n) < 0.012)
+    paths = delinquency_paths(bad, mob_bad, true_pd, np.random.default_rng([seed, 1]))
+    # First payment default: the first installment is still unpaid at 31+ days past due.
+    fpd30 = (paths[:, 0] >= 1) & (paths[:, 1] >= 2)
 
     approved = (
         (bureau >= pol.min_bureau_score)
@@ -218,6 +274,10 @@ def generate_applications(
     )
     outcome = pl.col("booked")
     return frame.with_columns(
+        *(
+            pl.when(outcome).then(pl.Series(paths[:, k])).otherwise(None).cast(pl.Int8).alias(c)
+            for k, c in enumerate(DPD_COLUMNS)
+        ),
         pl.when(outcome).then(pl.Series(bad)).otherwise(None).alias("bad_12m"),
         pl.when(outcome).then(pl.Series(fpd30)).otherwise(None).alias("fpd30"),
         pl.when(outcome & pl.Series(bad))
