@@ -176,7 +176,7 @@ parameter is made up.
 
 ```bash
 uv sync
-uv run pytest            # 54 tests, ~98% coverage, no network
+uv run pytest            # 55 tests, ~98% coverage, no network
 uv run ruff check . && uv run ruff format --check .
 uv run mypy              # strict
 uv run pre-commit install
