@@ -1,0 +1,206 @@
+"""What a better PD model is worth to the business.
+
+Every money figure here is a simulation: synthetic loans and illustrative parameters
+(``ImpactParams``), not any lender's economics. The comparison runs on booked loans, the
+only ones with an observed outcome, so it answers "among the loans the current policy
+already grants, which ones would each model keep?".
+
+* **Strategy curve:** approval rate against bad rate and profit, for the new model and for
+  the incumbent ranking (the bureau score).
+* **Swap set:** at a fixed approval rate, who enters and who leaves when the model changes.
+* **Pricing and provisioning:** break-even rate and 12-month expected loss by grade, using
+  the predicted PD, the observed default rate and (synthetic data only) the true PD. A PD
+  that ranks well but sits at the wrong level prices every grade wrong.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import polars as pl
+
+
+@dataclass(frozen=True)
+class ImpactParams:
+    """Illustrative unit economics of a 12-month horizon (shares of the loan amount)."""
+
+    lgd: float = 0.60
+    #: Net revenue earned on a loan that does not default (interest minus funding and costs).
+    margin: float = 0.20
+    funding_rate: float = 0.12
+    cost_rate: float = 0.05
+
+
+def _approve_top(risk: np.ndarray, approval: float) -> np.ndarray:
+    """Approve the ``approval`` share with the lowest risk (ties broken by position)."""
+    n = len(risk)
+    k = round(approval * n)
+    keep = np.zeros(n, dtype=bool)
+    keep[np.argsort(risk, kind="mergesort")[:k]] = True
+    return keep
+
+
+def profit(y: np.ndarray, amount: np.ndarray, approved: np.ndarray, p: ImpactParams) -> float:
+    yy = np.asarray(y, dtype=bool)
+    gain = amount * np.where(yy, -p.lgd, p.margin)
+    return float(gain[approved].sum())
+
+
+def strategy_curve(
+    y: np.ndarray,
+    amount: np.ndarray,
+    risk_new: np.ndarray,
+    risk_old: np.ndarray,
+    params: ImpactParams | None = None,
+    approvals: np.ndarray | None = None,
+) -> pl.DataFrame:
+    """Bad rate and profit at each approval rate, for both rankings."""
+    p = params or ImpactParams()
+    grid = approvals if approvals is not None else np.round(np.linspace(0.40, 1.00, 61), 2)
+    rows = []
+    for a in grid:
+        new, old = _approve_top(risk_new, float(a)), _approve_top(risk_old, float(a))
+        rows.append(
+            {
+                "approval": float(a),
+                "bad_rate_new": float(np.mean(y[new])) if new.any() else 0.0,
+                "bad_rate_old": float(np.mean(y[old])) if old.any() else 0.0,
+                "profit_new": profit(y, amount, new, p),
+                "profit_old": profit(y, amount, old, p),
+            }
+        )
+    return pl.DataFrame(rows)
+
+
+@dataclass(frozen=True)
+class SwapSet:
+    approval: float
+    kept: int
+    kept_bad_rate: float
+    swap_in: int
+    swap_in_bad_rate: float
+    swap_out: int
+    swap_out_bad_rate: float
+    bad_rate_old: float
+    bad_rate_new: float
+    profit_old: float
+    profit_new: float
+
+    @property
+    def bads_avoided(self) -> float:
+        return (self.swap_out * self.swap_out_bad_rate) - (self.swap_in * self.swap_in_bad_rate)
+
+
+def swap_set(
+    y: np.ndarray,
+    amount: np.ndarray,
+    risk_new: np.ndarray,
+    risk_old: np.ndarray,
+    approval: float = 0.80,
+    params: ImpactParams | None = None,
+) -> SwapSet:
+    p = params or ImpactParams()
+    new, old = _approve_top(risk_new, approval), _approve_top(risk_old, approval)
+    yy = np.asarray(y, dtype=np.float64)
+
+    def rate(mask: np.ndarray) -> float:
+        return float(yy[mask].mean()) if mask.any() else 0.0
+
+    return SwapSet(
+        approval=approval,
+        kept=int((new & old).sum()),
+        kept_bad_rate=rate(new & old),
+        swap_in=int((new & ~old).sum()),
+        swap_in_bad_rate=rate(new & ~old),
+        swap_out=int((~new & old).sum()),
+        swap_out_bad_rate=rate(~new & old),
+        bad_rate_old=rate(old),
+        bad_rate_new=rate(new),
+        profit_old=profit(y, amount, old, p),
+        profit_new=profit(y, amount, new, p),
+    )
+
+
+def approval_at_same_risk(curve: pl.DataFrame, approval: float = 0.80) -> float:
+    """Highest approval the new model reaches with the old model's bad rate at ``approval``."""
+    target = float(curve.filter(pl.col("approval") == approval)["bad_rate_old"][0])
+    ok = curve.filter(pl.col("bad_rate_new") <= target)
+    return float(ok["approval"].max()) if ok.height else 0.0  # type: ignore[arg-type]
+
+
+def break_even_rate(pd: np.ndarray | float, p: ImpactParams) -> np.ndarray:
+    """Annual rate that makes the expected 12-month result zero.
+
+    ``(1 - PD) * r - PD * LGD - funding - costs = 0``. A one-period simplification, good
+    enough to show how the PD level moves the price.
+    """
+    q = np.asarray(pd, dtype=np.float64)
+    return np.asarray((q * p.lgd + p.funding_rate + p.cost_rate) / (1 - q), dtype=np.float64)
+
+
+def pricing_table(
+    grades: pl.Series,
+    pd: np.ndarray,
+    y: np.ndarray,
+    amount: np.ndarray,
+    true_pd: np.ndarray | None = None,
+    order: tuple[str, ...] | None = None,
+    params: ImpactParams | None = None,
+) -> pl.DataFrame:
+    """Break-even rate and 12-month expected loss by grade.
+
+    ``rate_gap_bps`` is the predicted-PD price minus the price the observed default rate
+    calls for: negative means the grade is priced below its risk.
+    """
+    p = params or ImpactParams()
+    frame = pl.DataFrame(
+        {
+            "grade": grades,
+            "pd": pd,
+            "bad": np.asarray(y, dtype=np.float64),
+            "amount": amount,
+            "true_pd": true_pd if true_pd is not None else np.full(len(pd), np.nan),
+        }
+    )
+    out = frame.group_by("grade").agg(
+        pl.len().alias("count"),
+        pl.col("pd").mean().alias("mean_pd"),
+        pl.col("bad").mean().alias("observed"),
+        pl.col("true_pd").mean().alias("true_pd"),
+        (pl.col("pd") * p.lgd * pl.col("amount")).sum().alias("expected_loss"),
+        (pl.col("bad") * p.lgd * pl.col("amount")).sum().alias("realized_loss"),
+    )
+    out = out.with_columns(
+        pl.Series("rate_predicted", break_even_rate(out["mean_pd"].to_numpy(), p)),
+        pl.Series("rate_observed", break_even_rate(out["observed"].to_numpy(), p)),
+    ).with_columns(
+        ((pl.col("rate_predicted") - pl.col("rate_observed")) * 10_000).alias("rate_gap_bps")
+    )
+    if order:
+        rank = {g: i for i, g in enumerate(order)}
+        out = (
+            out.with_columns(
+                pl.col("grade").replace_strict(rank, return_dtype=pl.Int64).alias("_o")
+            )
+            .sort("_o")
+            .drop("_o")
+        )
+    if true_pd is None:
+        out = out.drop("true_pd")
+    return out
+
+
+def vintage_curves(frame: pl.DataFrame, max_mob: int = 12) -> pl.DataFrame:
+    """Cumulative share of loans that reached 90 days past due by month on book.
+
+    One row per vintage and month on book; the usual "ever 90+" vintage curve.
+    """
+    booked = frame.filter(pl.col("booked"))
+    rows = []
+    for (v,), part in booked.group_by("vintage", maintain_order=True):
+        n = part.height
+        mob = part["mob_bad"].fill_null(99).to_numpy()
+        for k in range(1, max_mob + 1):
+            rows.append({"vintage": v, "mob": k, "ever90": float(np.sum(mob <= k) / n)})
+    return pl.DataFrame(rows).sort("vintage", "mob")
