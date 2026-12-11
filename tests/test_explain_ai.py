@@ -72,8 +72,9 @@ def test_template_is_faithful(model: PDModel, split: Split, language: str) -> No
     assert report.issue_counts() == {}
 
 
-def test_checker_catches_every_planted_error(model: PDModel, split: Split) -> None:
-    cases = sample_cases(model, split.oot, per_grade=2)
+@pytest.mark.parametrize("language", ["en", "pt-BR"])
+def test_checker_catches_every_planted_error(model: PDModel, split: Split, language: str) -> None:
+    cases = sample_cases(model, split.oot, per_grade=2, language=language)  # type: ignore[arg-type]
     table = checker_sensitivity(list(evaluate(TemplateWriter(), cases).cases))
     assert table["planted"].min() > 0  # type: ignore[operator]
     assert table["detection_rate"].to_list() == [1.0] * table.height

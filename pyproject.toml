@@ -29,6 +29,10 @@ dependencies = [
 [project.optional-dependencies]
 ai = ["anthropic>=2.20"]
 plots = ["matplotlib>=3.8"]
+app = [
+    "matplotlib>=3.8",
+    "streamlit>=1.40",
+]
 
 [project.scripts]
 pdscore = "pdscore.cli:main"
@@ -42,6 +46,7 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "ruff>=0.6",
+    "streamlit>=1.40",
 ]
 
 [build-system]

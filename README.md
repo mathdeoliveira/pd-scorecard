@@ -49,6 +49,7 @@ uv run pdscore build --out out              # fit, validate, challengers, impact
 uv run pdscore explain APP-000042 --lang pt-BR
 uv run pdscore ai-eval                      # faithfulness of the template writer
 uv run python examples/case_study.py        # rebuilds docs/ (about 2 minutes)
+uv run streamlit run app/streamlit_app.py   # web interface (pip: install -e ".[app]")
 ```
 
 From Python:
@@ -65,6 +66,18 @@ facts = decision_facts(study.model, row, language="en")
 answer = TemplateWriter().write(facts)
 print(answer.explanation, check(facts, answer.explanation).passed)
 ```
+
+## Web interface
+
+Four pages on top of the same package: the model and its challengers, calibration and price by
+grade, business impact with adjustable approval and economics, and one decision explained, checked
+and broken on purpose. Everything runs on synthetic data generated on the fly.
+
+| Model | Calibration and price |
+|---|---|
+| ![model page](docs/img/app_model.png) | ![calibration page](docs/img/app_calibration.png) |
+| **Business impact** | **Explain a decision** |
+| ![impact page](docs/img/app_impact.png) | ![explain page](docs/img/app_explain.png) |
 
 ## Results (synthetic data)
 
@@ -112,7 +125,7 @@ actually used (CFPB, 2022; 2023). This repository follows that split:
    - `TemplateWriter`: deterministic, no network; the default everywhere.
    - `ClaudeWriter`: Claude through the Anthropic API with structured outputs. It receives
      only the facts above, never the raw data, and cannot change the decision.
-   - `ReplayWriter`: serves recorded Claude answers, so examples and tests run offline.
+   - `ReplayWriter`: replays answers recorded by `ClaudeWriter`, so a recorded run can be re-checked offline at no cost (no recorded run is published yet).
 3. **Every answer is checked** (`faithfulness.check`): decision, unknown factors, wrong
    direction, missing or reordered reasons, numbers not in the facts, and personal
    characteristics a credit explanation must not cite.
@@ -135,7 +148,7 @@ uv run pdscore ai-eval --writer replay --lang pt-BR                  # re-checks
 - **Binning.** Numeric features start from 20 quantile bins; adjacent bins merge until the
   bad rate is monotonic and every bin holds 5% of the sample. Missing values get their own
   bin. WoE is `ln(%goods / %bads)` with light smoothing.
-- **Selection.** IV of at least 0.02 (with a policy override for debt-to-income, logged);
+- **Selection.** IV of at least 0.02 (debt-to-income is kept by policy if it falls below the cut, and the override is logged);
   WoE correlation above 0.6 drops the weaker variable; any variable whose coefficient flips
   sign is dropped and the model refitted.
 - **Scaling.** 600 points at odds of 50:1, 20 points to double the odds.
@@ -163,7 +176,7 @@ parameter is made up.
 
 ```bash
 uv sync
-uv run pytest            # 50 tests, ~97% coverage, no network
+uv run pytest            # 54 tests, ~98% coverage, no network
 uv run ruff check . && uv run ruff format --check .
 uv run mypy              # strict
 uv run pre-commit install

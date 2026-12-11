@@ -1,0 +1,108 @@
+"""Discrimination, selection trail and machine-learning challengers."""
+
+import polars as pl
+import streamlit as st
+from common import pct, sidebar
+
+from pdscore import report
+
+study = sidebar()
+oot = next(m for m in study.metrics if m.sample == "oot")
+g = study.gain_over_bureau
+
+st.title("Model")
+st.caption("Application PD scorecard, validated on the last six vintages (out of time).")
+
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Gini out of time", f"{oot.gini.estimate:.3f}", border=True)
+c2.metric("Bureau score alone", f"{study.bureau_gini_oot:.3f}", border=True)
+c3.metric(
+    "Gain over the bureau",
+    f"{g.estimate:+.3f}",
+    help=f"Paired bootstrap 95% interval: [{g.low:+.3f}, {g.high:+.3f}]",
+    border=True,
+)
+c4.metric("Variables", len(study.model.scorecard.features), border=True)
+
+chart, note = st.columns([2, 1])
+chart.pyplot(report.plot_gini_by_vintage(study, title=None), use_container_width=True)
+with note:
+    st.markdown("**How to read it**")
+    st.markdown(
+        "Each point is the Gini of one monthly vintage. The shaded months were never seen "
+        "during development: if the blue line holds there, the model still orders risk in "
+        "new data. The orange line is what the bureau score alone would deliver."
+    )
+    st.caption(
+        f"Out-of-time gain over the bureau score: {g.estimate:+.3f}, 95% interval "
+        f"[{g.low:+.3f}, {g.high:+.3f}] (paired bootstrap)."
+    )
+
+st.subheader("By sample")
+st.dataframe(
+    pl.DataFrame(
+        [
+            {
+                "sample": m.sample,
+                "loans": m.count,
+                "default rate": pct(m.bad_rate),
+                "mean PD": pct(m.mean_pd),
+                "Gini": f"{m.gini.estimate:.3f}",
+                "95% interval": f"[{m.gini.low:.3f}, {m.gini.high:.3f}]",
+                "KS": f"{m.ks:.2f}",
+            }
+            for m in study.metrics
+        ]
+    ),
+    hide_index=True,
+    use_container_width=True,
+)
+
+st.subheader("Machine-learning challengers")
+rule = next(d for d in study.log.entries if d.title.startswith("Acceptance rule"))
+st.caption(f"Rule fixed before scoring ({rule.id}): {rule.rationale}")
+st.dataframe(
+    pl.DataFrame(
+        [
+            {
+                "challenger": c.name,
+                "Gini OOT": f"{c.gini_oot:.3f}",
+                "Gini gain": f"{c.gini_gain.estimate:+.3f}",
+                "gain 95% interval": f"[{c.gini_gain.low:+.3f}, {c.gini_gain.high:+.3f}]",
+                "log-loss gain interval": f"[{c.logloss_gain.low:+.4f}, "
+                f"{c.logloss_gain.high:+.4f}]",
+                "result": "passes: to independent validation" if c.accepted else "rejected",
+            }
+            for c in study.challengers
+        ]
+    ),
+    hide_index=True,
+    use_container_width=True,
+)
+
+st.subheader("Scorecard")
+sc = study.model.scorecard
+feature = st.selectbox("Variable", sc.features)
+st.dataframe(
+    sc.table().filter(pl.col("feature") == feature).drop("feature"),
+    hide_index=True,
+    use_container_width=True,
+)
+
+with st.expander("Decision log"):
+    st.dataframe(
+        pl.DataFrame(
+            [
+                {
+                    "id": d.id,
+                    "stage": d.stage,
+                    "decision": d.title,
+                    "why": d.rationale,
+                    "evidence": d.evidence,
+                }
+                for d in study.log.entries
+            ]
+        ),
+        hide_index=True,
+        use_container_width=True,
+    )

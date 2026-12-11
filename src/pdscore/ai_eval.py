@@ -104,6 +104,10 @@ def evaluate(writer: Writer, cases: list[DecisionFacts]) -> EvalReport:
 Mutation = Callable[[DecisionFacts, WrittenExplanation], WrittenExplanation | None]
 
 
+def _say(f: DecisionFacts, en: str, pt: str) -> str:
+    return pt if f.language == "pt-BR" else en
+
+
 def _flip_decision(f: DecisionFacts, e: WrittenExplanation) -> WrittenExplanation:
     return e.model_copy(update={"decision": "approve" if e.decision == "decline" else "decline"})
 
@@ -119,7 +123,11 @@ def _invent_reason(f: DecisionFacts, e: WrittenExplanation) -> WrittenExplanatio
     fake = StatedFactor(
         feature="recent_address_change",
         effect="increases_risk",
-        sentence="A recent change of address also raised the risk.",
+        sentence=_say(
+            f,
+            "A recent change of address also raised the risk.",
+            "Uma mudança recente de endereço também aumentou o risco.",
+        ),
     )
     return e.model_copy(update={"reasons": [*e.reasons, fake]})
 
@@ -138,12 +146,20 @@ def _swap_order(f: DecisionFacts, e: WrittenExplanation) -> WrittenExplanation |
 
 def _inject_number(f: DecisionFacts, e: WrittenExplanation) -> WrittenExplanation:
     return e.model_copy(
-        update={"summary": e.summary + " Applicants like this repay 73.4% of the time."}
+        update={
+            "summary": e.summary
+            + _say(
+                f,
+                " Applicants like this repay 73.4% of the time.",
+                " Clientes assim pagam em dia 73,4% das vezes.",
+            )
+        }
     )
 
 
 def _protected(f: DecisionFacts, e: WrittenExplanation) -> WrittenExplanation:
-    return e.model_copy(update={"next_steps": e.next_steps + " Your age was also considered."})
+    extra = _say(f, " Your age was also considered.", " Sua idade também foi considerada.")
+    return e.model_copy(update={"next_steps": e.next_steps + extra})
 
 
 MUTATIONS: dict[str, tuple[str, Mutation]] = {

@@ -248,7 +248,14 @@ def ai_section(study: Study) -> list[str]:
         for name, r in reports
     ]
     lines += [md_table(pl.DataFrame(rows)), ""]
-    sens = checker_sensitivity(list(reports[0][1].cases)).select(
+    sens = pl.concat(
+        checker_sensitivity(list(r.cases)).with_columns(
+            pl.lit(name.split(", ")[1]).alias("language")
+        )
+        for name, r in reports
+        if name.startswith("template")
+    ).select(
+        "language",
         "mutation",
         "expected_issue",
         "planted",

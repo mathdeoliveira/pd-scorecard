@@ -15,4 +15,5 @@ First public version.
   expected loss by grade; stability across 20 synthetic datasets.
 - Reason codes, template and Claude writers (English and Brazilian Portuguese), replay of
   recorded answers, faithfulness check and planted-error test of the check.
+- Streamlit interface: model, calibration and price, business impact, explain a decision.
 - CLI `pdscore`, case study script, CI on Python 3.12 and 3.13.

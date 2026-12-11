@@ -95,12 +95,19 @@ One run is one draw. The whole study was repeated on 20 independent synthetic da
 
 Errors planted on purpose in faithful explanations, and how many the check caught:
 
-| mutation | expected_issue | planted | caught | caught (%) |
-|---|---|---|---|---|
-| flip_decision | decision_mismatch | 21 | 21 | 100% |
-| flip_effect | wrong_effect | 21 | 21 | 100% |
-| invent_reason | unknown_feature | 21 | 21 | 100% |
-| drop_reason | missing_reason | 21 | 21 | 100% |
-| swap_order | reason_order | 21 | 21 | 100% |
-| inject_number | invented_number | 21 | 21 | 100% |
-| protected_term | protected_attribute | 21 | 21 | 100% |
+| language | mutation | expected_issue | planted | caught | caught (%) |
+|---|---|---|---|---|---|
+| en | flip_decision | decision_mismatch | 21 | 21 | 100% |
+| en | flip_effect | wrong_effect | 21 | 21 | 100% |
+| en | invent_reason | unknown_feature | 21 | 21 | 100% |
+| en | drop_reason | missing_reason | 21 | 21 | 100% |
+| en | swap_order | reason_order | 21 | 21 | 100% |
+| en | inject_number | invented_number | 21 | 21 | 100% |
+| en | protected_term | protected_attribute | 21 | 21 | 100% |
+| pt-BR | flip_decision | decision_mismatch | 21 | 21 | 100% |
+| pt-BR | flip_effect | wrong_effect | 21 | 21 | 100% |
+| pt-BR | invent_reason | unknown_feature | 21 | 21 | 100% |
+| pt-BR | drop_reason | missing_reason | 21 | 21 | 100% |
+| pt-BR | swap_order | reason_order | 21 | 21 | 100% |
+| pt-BR | inject_number | invented_number | 21 | 21 | 100% |
+| pt-BR | protected_term | protected_attribute | 21 | 21 | 100% |
