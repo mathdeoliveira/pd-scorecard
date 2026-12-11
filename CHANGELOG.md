@@ -19,8 +19,12 @@ First public version.
   Markov chain with an out-of-time backtest.
 - Provisions (PDD) by stage, simplified from IFRS 9 and CMN Resolution 4,966: 12-month PD
   in stage 1, lifetime PD from roll rates in stage 2, PD 1 in stage 3.
+- Backtest before and after the model on the same vintages (FPD30, Ever/Over, PDD, result),
+  against the bureau cut to the same volume; early warning by vintage from a rate card by
+  grade; calibrated against re-calibrated PD (matured window and early read); outlook table
+  with alert levels; policy segments from a constrained tree with segment monitoring.
 - Reason codes, template and Claude writers (English and Brazilian Portuguese), replay of
   recorded answers, faithfulness check and planted-error test of the check.
-- Streamlit interface: model, calibration and price, portfolio and provisions, business impact,
-  explain a decision.
+- Streamlit interface: model, calibration and price, portfolio and provisions, backtest and
+  outlook, business impact and policy segments, explain a decision.
 - CLI `pdscore`, case study script, CI on Python 3.12 and 3.13.

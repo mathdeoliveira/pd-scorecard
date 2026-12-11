@@ -106,6 +106,64 @@ Pricing by grade (one-period break-even rate). A negative gap means the grade is
 | F | 1334 | 15.5% | 16.7% | 31.1% | 32.5% | -138 |
 | G | 252 | 22.5% | 25.8% | 39.3% | 43.8% | -446 |
 
+## Backtest: before and after the model
+
+The booked vintages replayed as if the model had been in production with a policy that approves grades up to E (PD below 13%). Only booked loans have an outcome, so the backtest removes loans and never adds the ones the old policy declined. The bureau tightened to the same volume is the fair comparison. Development vintages are in-sample for the model; out of time is the honest test.
+
+| window | scenario | loans | kept | FPD30 | Ever30 MOB3 | Ever30 MOB6 | Ever90 MOB6 | Ever90 MOB12 | Over90 MOB12 | PDD | result vs booked |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| development (in-sample) | before | 27281 | 100.0% | 2.0% | 3.8% | 7.7% | 4.4% | 8.4% | 6.8% | 8.9% | +0.0% |
+| development (in-sample) | with the model | 22934 | 84.1% | 1.6% | 3.2% | 6.4% | 3.6% | 6.8% | 5.5% | 7.3% | -5.9% |
+| development (in-sample) | bureau, same volume | 22966 | 84.2% | 1.7% | 3.4% | 6.8% | 3.9% | 7.4% | 6.0% | 7.9% | -9.8% |
+| out of time | before | 8943 | 100.0% | 2.7% | 4.9% | 9.9% | 5.7% | 10.7% | 8.8% | 7.1% | +0.0% |
+| out of time | with the model | 7357 | 82.3% | 2.3% | 4.0% | 8.4% | 4.8% | 9.1% | 7.6% | 5.9% | -5.2% |
+| out of time | bureau, same volume | 7413 | 82.9% | 2.4% | 4.4% | 8.6% | 4.9% | 9.3% | 7.7% | 6.3% | -6.4% |
+
+![Before and after](img/before_after.png)
+
+### Early warning
+
+Expected rate for each out-of-time vintage: the development rate card by grade, weighted by the vintage's grade mix, with a 95% band for its volume. Of the 3 vintages whose Ever90 at MOB 12 ended above the band, 3 had raised an alarm earlier (first alarm at MOB 3, 2, 2). False alarms: 0.
+
+![Early warning](img/early_warning.png)
+
+### Calibrated or re-calibrated PD
+
+Same scorecard; only the intercept moves (Baranwal, 2026). Checked on the last three out-of-time vintages:
+
+| version | anchor | intercept_shift | mean PD | observed | grades passing Jeffreys | PDD |
+|---|---|---|---|---|---|---|
+| calibrated | all development vintages | +0.00 | 8.8% | 12.6% | 1 of 7 | 7.9% |
+| re-calibrated, matured data | last 12 matured vintages | +0.01 | 8.9% | 12.6% | 1 of 7 | 8.0% |
+| re-calibrated, early read | Ever30 MOB 3 at 1.50x expected | +0.47 | 13.2% | 12.6% | 7 of 7 | 10.2% |
+
+### What to expect from the next vintages
+
+Grade mix the policy approved in the last three vintages, one month of volume:
+
+| indicator | readable at MOB | expected | alert above | expected now (x1.50) |
+|---|---|---|---|---|
+| FPD30 | 2 | 1.7% | 2.4% | 2.5% |
+| Ever30 MOB3 | 3 | 3.2% | 4.2% | 4.9% |
+| Ever30 MOB6 | 6 | 6.5% | 7.9% | 9.8% |
+| Ever90 MOB6 | 6 | 3.7% | 4.8% | 5.6% |
+| Ever90 MOB12 | 12 | 7.0% | 8.4% | 10.5% |
+| Over90 MOB12 | 12 | 5.6% | 6.9% | 8.5% |
+
+### Policy segments
+
+Constrained tree over the PD and three policy variables outside the model, in the spirit of Gebara (2026), with illustrative minimums. Decisions use an illustrative appetite: approve below 10%, decline from 16%. Highest monthly PSI of the segment mix out of time: 0.016.
+
+| segment | rule | loans | share | bad rate | decision |
+|---|---|---|---|---|---|
+| 1 | pd <= 3.9% | 3806 | 14% | 2.7% | approve |
+| 2 | 3.9% < pd <= 5.0% | 3200 | 12% | 4.3% | approve |
+| 3 | 5.0% < pd <= 6.9% | 5391 | 20% | 5.8% | approve |
+| 4 | 6.9% < pd <= 8.0% | 2888 | 11% | 7.4% | approve |
+| 5 | 8.0% < pd <= 13.5% | 8443 | 31% | 10.6% | review |
+| 6 | 13.5% < pd <= 17.0% | 2184 | 8% | 15.2% | review |
+| 7 | pd > 17.0% | 1369 | 5% | 21.8% | decline |
+
 ## Stability across synthetic datasets
 
 One run is one draw. The whole study was repeated on 20 independent synthetic datasets (seeds in `docs/stability.csv`); the table shows the median and the range.
@@ -126,6 +184,13 @@ One run is one draw. The whole study was repeated on 20 independent synthetic da
 | Simulated result lost by cutting at maximum KS | 23% (14% to 34%) |
 | Provision / balance | 8.1% (7.7% to 8.5%) |
 | Coverage of the 90+ balance | 2.2x (2.0x to 2.3x) |
+| Ever90 MOB12 out of time: booked | 10.4% (9.9% to 10.7%) |
+| Ever90 MOB12 out of time: with the model | 8.2% (7.5% to 9.1%) |
+| Ever90 MOB12 out of time: bureau, same volume | 8.9% (8.4% to 9.5%) |
+| PDD out of time: booked / with the model | 7.2% (6.8% to 7.6%) / 5.7% (5.3% to 6.1%) |
+| Vintages with the target above its band, caught early | 51 of 56 (false alarms: 4) |
+| Early read (Ever30 MOB3, observed / expected) | 1.32x (1.16x to 1.51x) |
+| Grades passing Jeffreys, last 3 vintages: calibrated / matured / early | 2 / 2 / 6 |
 | Challenger logistic_raw passes the rule | 13 of 20 seeds (Gini gain +0.015 (+0.002 to +0.024)) |
 | Challenger boosting_monotone passes the rule | 0 of 20 seeds (Gini gain +0.002 (-0.018 to +0.011)) |
 | Challenger boosting_free passes the rule | 0 of 20 seeds (Gini gain -0.008 (-0.025 to +0.008)) |

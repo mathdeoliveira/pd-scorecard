@@ -88,3 +88,48 @@ with swap:
         + ("more" if better else "no more")
         + " than the ones it brings in."
     )
+
+st.subheader("From score to decision: policy segments")
+tree = study.policy_tree
+st.caption(
+    "A shallow tree over the PD and three policy variables kept outside the model. A split "
+    "needs 5% of the loans, 30 bads and 30 goods on each side, a WOE gap of 0.25 and risk "
+    "moving the declared way (in the spirit of Gebara, 2026; the minimums are illustrative). "
+    "Approve below 10% bad rate, decline from 16%: "
+    "illustrative appetite."
+)
+seg = tree.segments.with_columns(
+    pl.col("share").map_elements(lambda x: pct(x, 0), return_dtype=pl.String),
+    pl.col("bad_rate").map_elements(lambda x: pct(x), return_dtype=pl.String),
+)
+mon = (
+    study.segments_oot.group_by("segment")
+    .agg(
+        ((pl.col("observed") * pl.col("loans")).sum() / pl.col("loans").sum()).alias("oot"),
+        (pl.col("loans").sum()).alias("oot_loans"),
+    )
+    .with_columns(pl.col("oot").map_elements(lambda x: pct(x), return_dtype=pl.String))
+)
+st.dataframe(
+    seg.join(mon, on="segment", how="left").rename(
+        {
+            "bad_rate": "bad rate (development)",
+            "oot": "bad rate (out of time)",
+            "oot_loans": "loans (out of time)",
+        }
+    ),
+    hide_index=True,
+    use_container_width=True,
+)
+psi = float(study.segments_oot["psi"].max())  # type: ignore[arg-type]
+used = sorted({v for _, conds in tree.paths for v, _, _ in conds})
+note = (
+    " The policy variables outside the model did not separate risk by the minimum gap once "
+    "the PD was known, so no rule was added for them."
+    if used == ["pd"]
+    else ""
+)
+st.caption(
+    f"Variables the tree used: {', '.join(used) or 'none'}.{note} "
+    f"Highest monthly PSI of the segment mix out of time: {psi:.3f}."
+)

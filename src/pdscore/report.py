@@ -318,3 +318,110 @@ def plot_roll_rates(
     if title:
         ax.set_title(title)
     return _save(fig, path)
+
+
+SCENARIO_COLORS = {"before": CONTEXT, "bureau, same volume": ORANGE, "with the model": BLUE}
+
+
+def plot_before_after(
+    study: Study,
+    path: str | Path | None = None,
+    title: str | None = "Backtest: the same vintages with and without the model",
+    metric: str = "ever90_m12",
+) -> Any:
+    """One indicator by vintage: the booked portfolio, the model policy and the bureau
+    tightened to the same volume."""
+    from pdscore.backtest import SCENARIOS, by_vintage
+
+    plt = _pyplot()
+    frame = by_vintage(study.booked, study.masks, metric)
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    oot = _oot_start(study)
+    ax.axvspan(oot, frame["vintage"].max(), color=GRID, alpha=0.6, linewidth=0, zorder=0)
+    ax.annotate(
+        "out of time",
+        xy=(oot, 1),
+        xycoords=("data", "axes fraction"),
+        xytext=(4, -14),
+        textcoords="offset points",
+        color=TEXT_2,
+        fontsize=9,
+    )
+    for name in SCENARIOS:
+        part = frame.filter(pl.col("scenario") == name)
+        ax.plot(
+            part["vintage"],
+            part["value"] * 100,
+            color=SCENARIO_COLORS[name],
+            linewidth=2.4 if name == "with the model" else 1.8,
+            marker="o",
+            markersize=3.5,
+            label=name,
+            zorder=3 if name == "with the model" else 2,
+        )
+    ax.set_ylabel(f"{_metric_label(metric)} (%)")
+    ax.set_ylim(0, None)
+    ax.legend(loc="upper left")
+    if title:
+        ax.set_title(title)
+    return _save(fig, path)
+
+
+def _metric_label(name: str) -> str:
+    if name == "fpd30":
+        return "FPD30"
+    kind, rest = name.split("_m") if "_m" in name else (name, "")
+    days = "".join(c for c in kind if c.isdigit())
+    word = "".join(c for c in kind if c.isalpha()).capitalize()
+    return f"{word}{days} at MOB {rest}" if rest else name
+
+
+def plot_early_warning(
+    study: Study,
+    path: str | Path | None = None,
+    title: str | None = "Early warning: observed against expected, approved loans",
+    indicator: str = "ever30_m3",
+) -> Any:
+    """Expected rate and alert level per out-of-time vintage, with the observed rate."""
+    plt = _pyplot()
+    ew = study.early_warning.filter(pl.col("indicator") == indicator).sort("vintage")
+    labels = [d.strftime("%Y-%m") for d in ew["vintage"].to_list()]
+    x = range(len(labels))
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    ax.bar(x, ew["expected"] * 100, width=0.55, color=CONTEXT, label="expected", zorder=1)
+    ax.scatter(
+        x,
+        ew["upper_band"] * 100,
+        marker="_",
+        s=900,
+        linewidths=2,
+        color=TEXT_2,
+        label="alert level",
+        zorder=2,
+    )
+    breach = ew["breach"].to_numpy()
+    obs = ew["observed"].to_numpy() * 100
+    xs = list(x)
+    ax.scatter(
+        [xs[i] for i in range(len(xs)) if not breach[i]],
+        obs[~breach],
+        s=64,
+        color=BLUE,
+        label="observed, within the band",
+        zorder=3,
+    )
+    ax.scatter(
+        [xs[i] for i in range(len(xs)) if breach[i]],
+        obs[breach],
+        s=64,
+        color=ORANGE,
+        label="observed, above the alert level",
+        zorder=3,
+    )
+    ax.set_xticks(list(x), labels)
+    ax.set_ylabel(f"{_metric_label(indicator)} (%)")
+    ax.set_ylim(0, max(float(obs.max()), float(ew["upper_band"].to_numpy().max()) * 100) * 1.25)
+    ax.legend(loc="upper left", ncols=2)
+    if title:
+        ax.set_title(title)
+    return _save(fig, path)

@@ -7,6 +7,19 @@ from dataclasses import dataclass
 import numpy as np
 import polars as pl
 
+from pdscore.backtest import (
+    PDVersion,
+    Policy,
+    before_after,
+    early_read_factor,
+    early_warning,
+    expectation_table,
+    pd_versions,
+    rate_card,
+    scenario_masks,
+    version_check,
+    warning_summary,
+)
 from pdscore.challengers import ChallengerResult, run_challengers
 from pdscore.data import Split, generate_applications, split_samples
 from pdscore.decisions import DecisionLog
@@ -28,6 +41,7 @@ from pdscore.performance import (
     roll_rate_matrix,
     vintage_table,
 )
+from pdscore.policy import PolicyTree, fit_policy_tree, segment_monitoring
 from pdscore.provisions import (
     ProvisionParams,
     ProvisionSummary,
@@ -78,6 +92,25 @@ class Study:
     #: Provision (PDD) by stage on the loans still open at the last vintage's month end.
     provisions: pl.DataFrame
     provision_summary: ProvisionSummary
+    #: Booked loans of all vintages, sorted, and which of them each scenario keeps.
+    booked: pl.DataFrame
+    masks: dict[str, np.ndarray]
+    policy: Policy
+    #: Indicators before and after the model, development and out of time.
+    before_after: pl.DataFrame
+    #: Observed indicators by grade on the development vintages.
+    rate_card: pl.DataFrame
+    #: Expected against observed per out-of-time vintage, for the loans the policy keeps.
+    early_warning: pl.DataFrame
+    warnings: pl.DataFrame
+    #: Calibrated and re-calibrated PD, checked on the latest vintages.
+    pd_versions: tuple[PDVersion, ...]
+    versions: pl.DataFrame
+    #: Indicators expected for the next vintages and the alert level.
+    expectation: pl.DataFrame
+    early_factor: float
+    policy_tree: PolicyTree
+    segments_oot: pl.DataFrame
     params: ImpactParams
 
 
@@ -136,6 +169,52 @@ def run_study(
     roll = roll_rate_matrix(dev)
     backtest = tuple(roll_backtest(dev, {"development": dev, "out of time": oot}))
     snapshot = portfolio_snapshot(booked, model.pd(booked), roll, params=ProvisionParams(p.lgd))
+
+    policy = Policy()
+    masks = scenario_masks(booked, model, policy, dev)
+    oot_start = oot["vintage"].min()
+    ba = before_after(booked, masks, oot_start, snapshot, p)
+    card = rate_card(dev, model.predict(dev)["grade"].to_list(), model.scale.labels)
+    booked_grades = model.predict(booked)["grade"].to_list()
+    in_oot = (booked["vintage"] >= oot_start).to_numpy()
+    ew = early_warning(booked, booked_grades, card, masks["with the model"] & in_oot)
+    oot_vintages = sorted(oot["vintage"].unique().to_list())
+    recent = oot.filter(pl.col("vintage").is_in(oot_vintages[-3:]))
+    versions = pd_versions(model, dev, recent, card)
+    factor = early_read_factor(card, recent, model.predict(recent)["grade"].to_list())
+    kept_recent = recent.filter(pl.Series(model.pd(recent) < policy.pd_cutoff(model)))
+    expectation = expectation_table(
+        card, model.predict(kept_recent)["grade"].to_list(), kept_recent.height // 3, factor
+    )
+    log.add(
+        "monitoring",
+        "Re-calibrate the level from the early read, not only from matured data",
+        "The matured window lags the cycle by 12 months; Ever30 at MOB 3 shows the move "
+        "three months after booking. Only the intercept moves (Baranwal, 2026).",
+        f"Ever30 MOB 3 at {factor:.2f}x the expected on the last 3 vintages",
+    )
+
+    def policy_vars(frame: pl.DataFrame) -> dict[str, np.ndarray]:
+        return {
+            "pd": model.pd(frame),
+            "loan_to_income": (frame["requested_amount"] / frame["monthly_income"]).to_numpy(),
+            "term_months": frame["term_months"].cast(pl.Float64).to_numpy(),
+            "months_at_job": frame["months_at_job"].cast(pl.Float64).to_numpy(),
+        }
+
+    directions = {"pd": 1, "loan_to_income": 1, "term_months": 1, "months_at_job": -1}
+    tree = fit_policy_tree(policy_vars(dev), _y(dev), directions)
+    used = sorted({v for _, conds in tree.paths for v, _, _ in conds})
+    log.add(
+        "policy",
+        "Policy segments from a constrained tree",
+        "Each split needs 5% of the loans, 30 bads and 30 goods per side, a WOE gap of "
+        "0.25 and risk moving the declared way (constraints in the spirit of Gebara, 2026; "
+        "illustrative minimums).",
+        f"{tree.segments.height} segments; variables tried: {', '.join(directions)}; "
+        f"used: {', '.join(used)}",
+    )
+    segments_oot = segment_monitoring(tree, policy_vars(oot), y_oot, oot["vintage"])
     return Study(
         data=data,
         split=split,
@@ -159,6 +238,19 @@ def run_study(
         cutoffs=cutoffs,
         provisions=provision_table(snapshot),
         provision_summary=summarize(snapshot, ProvisionParams(p.lgd)),
+        booked=booked,
+        masks=masks,
+        policy=policy,
+        before_after=ba,
+        rate_card=card,
+        early_warning=ew,
+        warnings=warning_summary(ew),
+        pd_versions=tuple(versions),
+        versions=version_check(versions, recent, booked, roll, p),
+        expectation=expectation,
+        early_factor=factor,
+        policy_tree=tree,
+        segments_oot=segments_oot,
         params=p,
     )
 
@@ -191,6 +283,26 @@ def stability(seeds: tuple[int, ...] = (42, *range(1, 20)), n: int = 72_000) -> 
             "ks_cutoff_approval": st.cutoffs[0].approval,
             "ks_cutoff_loss": 1 - st.cutoffs[0].profit / st.cutoffs[1].profit,
         }
+        ba = st.before_after.filter(pl.col("window") == "out of time")
+        for scen, key in (
+            ("before", "before"),
+            ("with the model", "model"),
+            ("bureau, same volume", "bureau"),
+        ):
+            r = ba.filter(pl.col("scenario") == scen).row(0, named=True)
+            row[f"ever90_m12_{key}"] = r["ever90_m12"]
+            row[f"provision_{key}"] = r["provision_rate"]
+        w = st.warnings
+        row["target_breaches"] = int(w["target_breach"].sum())
+        row["caught_early"] = int((w["target_breach"] & w["first_alarm_mob"].is_not_null()).sum())
+        row["false_alarms"] = int((~w["target_breach"] & w["first_alarm_mob"].is_not_null()).sum())
+        row["early_factor"] = st.early_factor
+        for v in st.versions.iter_rows(named=True):
+            key = {"calibrated": "cal", "re-calibrated, matured data": "matured"}.get(
+                v["version"], "early"
+            )
+            row[f"passing_{key}"] = v["grades_passing"]
+        row["policy_segments"] = st.policy_tree.segments.height
         for c in st.challengers:
             row[f"{c.name}_accepted"] = c.accepted
             row[f"{c.name}_gain"] = c.gini_gain.estimate

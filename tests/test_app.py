@@ -49,6 +49,17 @@ def test_portfolio_page(app_test: Callable[[str], Any]) -> None:
     assert at.metric[-1].value.endswith("x")
 
 
+def test_backtest_page(app_test: Callable[[str], Any]) -> None:
+    at = app_test("backtest.py")
+    assert at.title[0].value == "Backtest and outlook"
+    assert at.metric[0].value.endswith("%")
+    assert len(at.dataframe) == 3
+    at.select_slider[0].set_value("D").run()
+    assert not at.exception
+    at.number_input[1].set_value(5_000).run()
+    assert not at.exception
+
+
 def test_impact_page(app_test: Callable[[str], Any]) -> None:
     at = app_test("impact.py")
     at.slider[0].set_value(0.70).run()

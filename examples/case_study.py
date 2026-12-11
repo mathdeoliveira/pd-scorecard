@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 
 from pdscore import report
@@ -268,6 +269,102 @@ def impact_section(study: Study) -> list[str]:
     ]
 
 
+def backtest_section(study: Study) -> list[str]:
+    from pdscore.backtest import INDICATORS
+
+    names = {
+        "fpd30": "FPD30",
+        "ever30_m3": "Ever30 MOB3",
+        "ever30_m6": "Ever30 MOB6",
+        "ever90_m6": "Ever90 MOB6",
+        "ever90_m12": "Ever90 MOB12",
+        "over90_m12": "Over90 MOB12",
+    }
+    ba = study.before_after.with_columns(
+        pl.col(c).map_elements(pct, return_dtype=pl.String)
+        for c in ["kept", *INDICATORS, "provision_rate"]
+    ).with_columns(
+        pl.col("result_vs_before").map_elements(lambda x: f"{x:+.1%}", return_dtype=pl.String)
+    )
+    ba = ba.rename({**names, "provision_rate": "PDD", "result_vs_before": "result vs booked"})
+    w = study.warnings
+    caught = w.filter(pl.col("target_breach") & pl.col("first_alarm_mob").is_not_null())
+    false = w.filter(~pl.col("target_breach") & pl.col("first_alarm_mob").is_not_null())
+    versions = study.versions.select(
+        "version",
+        "anchor",
+        pl.col("intercept_shift").map_elements(lambda x: f"{x:+.2f}", return_dtype=pl.String),
+        pl.col("mean_pd").map_elements(pct, return_dtype=pl.String).alias("mean PD"),
+        pl.col("observed").map_elements(pct, return_dtype=pl.String).alias("observed"),
+        (
+            pl.col("grades_passing").cast(pl.String) + " of " + pl.col("grades").cast(pl.String)
+        ).alias("grades passing Jeffreys"),
+        pl.col("provision_rate").map_elements(pct, return_dtype=pl.String).alias("PDD"),
+    )
+    exp = study.expectation.select(
+        pl.col("indicator").replace_strict(names),
+        pl.col("readable_at_mob").alias("readable at MOB"),
+        pl.col("expected").map_elements(pct, return_dtype=pl.String).alias("expected"),
+        pl.col("alert_above").map_elements(pct, return_dtype=pl.String).alias("alert above"),
+        pl.col("expected_now")
+        .map_elements(pct, return_dtype=pl.String)
+        .alias(f"expected now (x{study.early_factor:.2f})"),
+    )
+    seg = study.policy_tree.segments.with_columns(
+        pl.col("share").map_elements(lambda x: pct(x, 0), return_dtype=pl.String),
+        pl.col("bad_rate").map_elements(pct, return_dtype=pl.String),
+    ).rename({"bad_rate": "bad rate"})
+    psi = float(study.segments_oot["psi"].to_numpy().max())
+    return [
+        "## Backtest: before and after the model",
+        "",
+        f"The booked vintages replayed as if the model had been in production with a policy "
+        f"that approves grades up to {study.policy.last_approved} (PD below "
+        f"{pct(study.policy.pd_cutoff(study.model), 0)}). Only booked loans have an outcome, "
+        "so the backtest removes loans and never adds the ones the old policy declined. "
+        "The bureau tightened to the same volume is the fair comparison. Development "
+        "vintages are in-sample for the model; out of time is the honest test.",
+        "",
+        md_table(ba),
+        "",
+        "![Before and after](img/before_after.png)",
+        "",
+        "### Early warning",
+        "",
+        "Expected rate for each out-of-time vintage: the development rate card by grade, "
+        "weighted by the vintage's grade mix, with a 95% band for its volume. "
+        f"Of the {int(w['target_breach'].sum())} vintages whose Ever90 at MOB 12 ended above "
+        f"the band, {caught.height} had raised an alarm earlier (first alarm at MOB "
+        f"{', '.join(str(x) for x in caught['first_alarm_mob'].to_list()) or '-'}). "
+        f"False alarms: {false.height}.",
+        "",
+        "![Early warning](img/early_warning.png)",
+        "",
+        "### Calibrated or re-calibrated PD",
+        "",
+        "Same scorecard; only the intercept moves (Baranwal, 2026). Checked on the last "
+        "three out-of-time vintages:",
+        "",
+        md_table(versions),
+        "",
+        "### What to expect from the next vintages",
+        "",
+        "Grade mix the policy approved in the last three vintages, one month of volume:",
+        "",
+        md_table(exp),
+        "",
+        "### Policy segments",
+        "",
+        "Constrained tree over the PD and three policy variables outside the model, "
+        "in the spirit of Gebara (2026), with illustrative minimums. "
+        "Decisions use an illustrative appetite: approve below 10%, decline "
+        f"from 16%. Highest monthly PSI of the segment mix out of time: {psi:.3f}.",
+        "",
+        md_table(seg),
+        "",
+    ]
+
+
 def stability_section(table: pl.DataFrame) -> list[str]:
     def span(col: str, fmt: str = "{:.3f}") -> str:
         s = table[col]
@@ -328,6 +425,38 @@ def stability_section(table: pl.DataFrame) -> list[str]:
         {
             "result": "Coverage of the 90+ balance",
             "median (min to max)": span("coverage_90", "{:.1f}x"),
+        },
+        {
+            "result": "Ever90 MOB12 out of time: booked",
+            "median (min to max)": p("ever90_m12_before"),
+        },
+        {
+            "result": "Ever90 MOB12 out of time: with the model",
+            "median (min to max)": p("ever90_m12_model"),
+        },
+        {
+            "result": "Ever90 MOB12 out of time: bureau, same volume",
+            "median (min to max)": p("ever90_m12_bureau"),
+        },
+        {
+            "result": "PDD out of time: booked / with the model",
+            "median (min to max)": f"{p('provision_before')} / {p('provision_model')}",
+        },
+        {
+            "result": "Vintages with the target above its band, caught early",
+            "median (min to max)": f"{int(table['caught_early'].sum())} of "
+            f"{int(table['target_breaches'].sum())} (false alarms: "
+            f"{int(table['false_alarms'].sum())})",
+        },
+        {
+            "result": "Early read (Ever30 MOB3, observed / expected)",
+            "median (min to max)": span("early_factor", "{:.2f}x"),
+        },
+        {
+            "result": "Grades passing Jeffreys, last 3 vintages: calibrated / matured / early",
+            "median (min to max)": f"{float(np.median(table['passing_cal'].to_numpy())):.0f} / "
+            f"{float(np.median(table['passing_matured'].to_numpy())):.0f} / "
+            f"{float(np.median(table['passing_early'].to_numpy())):.0f}",
         },
     ] + [
         {
@@ -399,6 +528,8 @@ def main() -> None:
     report.plot_strategy_curve(study, IMG / "strategy_curve.png")
     report.plot_vintages(study, IMG / "vintage_curves.png")
     report.plot_roll_rates(study, IMG / "roll_rates.png")
+    report.plot_before_after(study, IMG / "before_after.png")
+    report.plot_early_warning(study, IMG / "early_warning.png")
     study.log.write(DOCS / "decisions.md")
     table = stability()
     table.write_csv(DOCS / "stability.csv")
@@ -418,6 +549,7 @@ def main() -> None:
         *portfolio_section(study),
         *challengers_section(study),
         *impact_section(study),
+        *backtest_section(study),
         *stability_section(table),
         *ai_section(study),
     ]

@@ -75,3 +75,14 @@ def build_model(
         f"central tendency={ct:.2%}; intercept shift={cal.intercept - platt.intercept:+.3f}",
     )
     return PDModel(sc, cal)
+
+
+def recalibrate(model: PDModel, frame: pl.DataFrame, target_rate: float) -> PDModel:
+    """Re-calibrated PD: same variables, points and slope; only the level moves.
+
+    The intercept is shifted so that the mean PD on ``frame`` equals ``target_rate``, the
+    default rate observed on the latest matured vintages. Changing variables or
+    coefficients would be a redevelopment, not a re-calibration.
+    """
+    logit = model.scorecard.scaling.score_to_logit(model.score(frame).astype(np.float64))
+    return PDModel(model.scorecard, anchor(model.calibration, logit, target_rate), model.scale)

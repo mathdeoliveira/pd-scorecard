@@ -24,6 +24,12 @@ pages = [
         url_path="portfolio",
     ),
     st.Page(
+        "pages/backtest.py",
+        title="Backtest and outlook",
+        icon=":material/compare_arrows:",
+        url_path="backtest",
+    ),
+    st.Page(
         "pages/impact.py", title="Business impact", icon=":material/trending_up:", url_path="impact"
     ),
     st.Page(

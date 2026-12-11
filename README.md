@@ -5,9 +5,10 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **An application PD model built the way a credit team needs it: validated out of time,
-judged against machine learning, priced, provisioned, monitored with the portfolio metrics
-the market reads (FPD, Ever/Over 30-60-90, roll rates, PDD by stage), and explained in plain
-language by AI that is checked for every claim it makes.**
+judged against machine learning, priced, provisioned, backtested before and after on the
+portfolio metrics the market reads (FPD, Ever/Over 30-60-90, roll rates, PDD by stage), with
+an outlook for the next vintages, and explained in plain language by AI that is checked for
+every claim it makes.**
 
 A probability-of-default model is only worth what it changes in the business: who gets
 approved, at what price, with how much provision. This repository builds a scorecard end to
@@ -22,7 +23,9 @@ with a faithfulness check in front of every answer.
 > fixada antes, impacto no negócio (swap set, curva de estratégia, corte por custo contra
 > corte no KS, preço por rating), métricas de carteira (FPD, Ever e Over 30/60/90 por MOB,
 > curvas de safra, roll rate como cadeia de Markov), PDD por estágio no espírito da
-> Res. CMN 4.966 e
+> Res. CMN 4.966, backtest de antes e depois do modelo nesses indicadores (contra o bureau
+> com o mesmo volume), alerta precoce por safra, PD calibrada contra recalibrada, expectativa
+> para as próximas safras, segmentos de política explicáveis e
 > explicações escritas por IA (Claude) a partir dos motivos do próprio modelo, com um
 > verificador de fidelidade testado com erros plantados. Nenhum número vem de uma
 > instituição real.
@@ -42,6 +45,11 @@ with a faithfulness check in front of every answer.
 | How do the vintages run: FPD, Ever/Over 30-60-90 by month on book? | `performance` | `examples/case_study.py` |
 | Where do late loans go next month, and what does that project? | `roll_rate_matrix`, `project` | `examples/case_study.py` |
 | How much provision (PDD) by stage, and what does a miscalibrated PD do to it? | `provisions` | `examples/case_study.py` |
+| How would the vintages have run with the model in production? | `backtest.before_after` | `examples/case_study.py` |
+| Would the early indicators have warned before the target matured? | `early_warning` | `examples/case_study.py` |
+| Calibrated or re-calibrated PD: which level, for which use? | `pd_versions`, `recalibrate` | `examples/case_study.py` |
+| What should the next vintages show, and when to raise the alarm? | `expectation_table` | `examples/case_study.py` |
+| How does the score become readable policy rules? | `policy.fit_policy_tree` | `examples/case_study.py` |
 | Do the conclusions hold on other datasets? | `stability` | `examples/case_study.py` |
 | Why was this applicant declined, in words they can read? | `decision_facts` + writers | `pdscore explain APP-000042` |
 | Can the AI's explanations be trusted? | `faithfulness`, `ai_eval` | `pdscore ai-eval` |
@@ -77,9 +85,10 @@ print(answer.explanation, check(facts, answer.explanation).passed)
 
 ## Web interface
 
-Five pages on top of the same package: the model and its challengers, calibration and price by
-grade, portfolio monitoring and provisions, business impact with adjustable approval and
-economics, and one decision explained, checked and broken on purpose. Everything runs on
+Six pages on top of the same package: the model and its challengers, calibration and price by
+grade, portfolio monitoring and provisions, the backtest before and after with the outlook
+for the next vintages, business impact with adjustable approval and economics and the policy
+segments, and one decision explained, checked and broken on purpose. Everything runs on
 synthetic data generated on the fly.
 
 | Model | Calibration and price |
@@ -87,8 +96,8 @@ synthetic data generated on the fly.
 | ![model page](docs/img/app_model.png) | ![calibration page](docs/img/app_calibration.png) |
 | **Portfolio and provisions** | **Business impact** |
 | ![portfolio page](docs/img/app_portfolio.png) | ![impact page](docs/img/app_impact.png) |
-| **Explain a decision** | |
-| ![explain page](docs/img/app_explain.png) | |
+| **Backtest and outlook** | **Explain a decision** |
+| ![backtest page](docs/img/app_backtest.png) | ![explain page](docs/img/app_explain.png) |
 
 ## Results (synthetic data)
 
@@ -140,6 +149,45 @@ spirit of IFRS 9 and CMN Resolution 4,966 (stage 2 from 31 days past due, stage 
 90), the provision is 8.1% of the balance and covers the 90+ balance 2.2 times (medians).
 Stage 1 uses the model's 12-month PD; with the true PD, the seed-42 stage-1 provision would
 be higher by 4.7% of the total: the calibration gap of finding 2 becomes under-provisioning.
+
+**7. Before and after, on the same vintages.** The booked portfolio replayed as if the
+model had been in production, declining grades F and G (PD of 13% or more). Out of time,
+Ever90 at MOB 12 goes from 10.4% (booked) to 8.2% with the model, against 8.9% for the
+bureau tightened to the same volume (medians); FPD30, Ever30 and Over90 move the same way,
+and the PDD of the open loans falls from 7.2% to 5.7% of the balance. The bureau comparison
+matters: most of the drop from the booked portfolio is what any tightening buys; the gap to
+the bureau is what the model adds. Only booked loans have outcomes, so the backtest can
+remove loans but never add the ones the old policy declined. At these illustrative
+economics the tighter policy gives up about 5% of the simulated result (the bureau, 6%):
+loans up to 25% PD still pay, so the cut is a risk-appetite choice, not a profit one.
+
+![before and after](docs/img/before_after.png)
+
+**8. The early indicators would have warned months ahead.** Each out-of-time vintage gets
+an expected rate: the development rate card by grade, weighted by its grade mix, with a 95%
+band for its volume. Across the 20 datasets, 51 of the 56 vintages whose Ever90 at MOB 12
+ended above the band had already breached on FPD30 or Ever30, at MOB 6 at the latest; 4 of
+the 120 vintages raised a false alarm.
+
+![early warning](docs/img/early_warning.png)
+
+**9. Re-calibrate from the early read, not only from matured data.** Following Baranwal's
+(2026) distinction, the scorecard keeps its variables, points and slope; only the intercept
+moves. Re-calibrating on the last 12 matured vintages barely moves the level: the matured
+window lags the cycle by a year. Moving it by the Ever30-at-MOB-3 ratio (observed over
+expected, 1.32x median) lifts the grades passing the Jeffreys test on the last three
+vintages from 2 to 6 of 7 (medians). The long-run PD stays the right one for price and
+capital; the moved level is for provisions and monitoring. The outlook table gives the next
+vintages' expected FPD, Ever and Over rates, the alert level for one month of volume and the
+level the early read implies.
+
+**10. From score to decision, rule by rule.** A shallow tree over the PD and three policy
+variables kept outside the model, in the spirit of Gebara's (2026) WOE policy tree. The
+minimums are my own illustrative choice: each split needs a minimum share, 30 bads and 30
+goods per side, a minimum WOE gap and risk moving the declared way. It turns the PD into seven readable bands with an approve, review
+or decline decision, monitored by vintage (PSI of the segment mix 0.016 at most). The policy
+variables did not separate risk once the PD was known, so the tree added no rule for them:
+no overlay without evidence.
 
 ## AI-written explanations, under control
 
@@ -204,6 +252,20 @@ uv run pdscore ai-eval --writer replay --lang pt-BR                  # re-checks
 - **Provisions.** Stage 1 (up to 30 days): 12-month PD from the model. Stage 2 (31 to 90):
   lifetime PD from the roll rates over the loan's remaining term. Stage 3 (above 90): PD 1.
   Expected loss = PD x LGD x outstanding principal of a Price loan.
+- **Backtest.** Three scenarios on the booked loans: as booked, without the grades the new
+  policy declines, and the bureau score cut to keep the same volume. Every indicator and
+  the PDD by window (development, out of time) and by vintage.
+- **Early warning and outlook.** Rate card by grade on the development vintages; the
+  expected rate of a vintage is the card weighted by its grade mix; the alert level is the
+  95% normal-approximation band for its volume.
+- **Re-calibration.** `recalibrate` shifts only the intercept so the mean PD on a window
+  equals a target (the matured default rate, or the mean PD times the early-read ratio).
+  Changing variables or coefficients is a redevelopment, not a re-calibration.
+- **Policy segments.** Recursive splits on quantile cuts, accepted only if each side keeps
+  5% of the loans, 30 bads and 30 goods, the WOE gap is at least 0.25 and the bad rate moves
+  in the declared direction; the best accepted split by information value wins. Each leaf
+  is a readable rule with a decision set by appetite thresholds; PSI and observed against
+  expected by segment and vintage.
 
 ## Synthetic data
 
@@ -220,7 +282,7 @@ parameter is made up.
 
 ```bash
 uv sync
-uv run pytest            # 64 tests, ~98% coverage, no network
+uv run pytest            # 73 tests, ~98% coverage, no network
 uv run ruff check . && uv run ruff format --check .
 uv run mypy              # strict
 uv run pre-commit install
@@ -237,12 +299,18 @@ uv run pre-commit install
 - The monthly delinquency paths are synthetic; they are tied to the 12-month target (ever 90
   is the default flag) but the roll rates themselves are made-up dynamics.
 - Economics are one-period simplifications with illustrative parameters.
+- The backtest can only remove booked loans; what the declined applicants would have done
+  needs reject inference or a controlled test. Development vintages are in-sample.
+- The early-read re-calibration assumes the Ever30-at-MOB-3 ratio carries to the 12-month
+  target. In these synthetic data it does; in a real portfolio, check it vintage by vintage.
 - The faithfulness check is mechanical: it guarantees facts, numbers and direction, not tone
   or clarity, which still need human review.
 
 ## References
 
 - Anderson, R. (2007). *The Credit Scoring Toolkit*. Oxford University Press.
+- Baranwal, S. K. (2026, January 6). "Calibrated PD" vs. "Re-calibrated PD": Understanding
+  the distinction. *Medium*.
 - Basel Committee on Banking Supervision (2005). *Studies on the Validation of Internal
   Rating Systems* (Working Paper No. 14). Bank for International Settlements.
 - Board of Governors of the Federal Reserve System (2026). *SR 26-2: Model Risk Management
@@ -259,6 +327,8 @@ uv run pre-commit install
 - Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - European Central Bank (2019). *Instructions for reporting the validation results of
   internal models: IRB Pillar I models for credit risk*.
+- Gebara, F. (2026, May 24). Do score à decisão: como criar políticas de crédito
+  explicáveis. *Medium*.
 - IFRS Foundation (2014). *IFRS 9 Financial Instruments*. International Accounting
   Standards Board.
 - Platt, J. (1999). Probabilistic outputs for support vector machines and comparisons to
