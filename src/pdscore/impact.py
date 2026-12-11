@@ -228,3 +228,49 @@ def cutoff_comparison(
         choice("maximum KS", int(np.argmax(goods - bads)) + 1),
         choice("maximum simulated result", int(np.argmax(gain)) + 1),
     ]
+
+
+def business_case(
+    y: np.ndarray,
+    amount: np.ndarray,
+    risk_new: np.ndarray,
+    risk_old: np.ndarray,
+    approval: float = 0.80,
+    same_risk_approval: float | None = None,
+    params: ImpactParams | None = None,
+) -> pl.DataFrame:
+    """The decision in money, every amount per 100 lent by the current policy.
+
+    Current policy: rank by the bureau score and approve ``approval``. The scorecard is shown
+    at the same approval (same volume) and at the approval that keeps the current default
+    rate (same risk).
+    """
+    p = params or ImpactParams()
+    yy = np.asarray(y, dtype=bool)
+    old = _approve_top(risk_old, approval)
+    base = float(amount[old].sum())
+    scenarios = [("current policy (bureau ranking)", old)]
+    scenarios.append(("scorecard, same volume", _approve_top(risk_new, approval)))
+    if same_risk_approval is not None:
+        scenarios.append(("scorecard, same risk", _approve_top(risk_new, same_risk_approval)))
+
+    rows = []
+    for name, mask in scenarios:
+        lent = float(amount[mask].sum())
+        revenue = float(amount[mask & ~yy].sum()) * p.margin
+        loss = float(amount[mask & yy].sum()) * p.lgd
+        rows.append(
+            {
+                "scenario": name,
+                "approval": float(mask.mean()),
+                "lent": 100 * lent / base,
+                "default_rate": float(yy[mask].mean()),
+                "revenue": 100 * revenue / base,
+                "loss": 100 * loss / base,
+                "result": 100 * (revenue - loss) / base,
+                "loss_rate": loss / lent,
+            }
+        )
+    out = pl.DataFrame(rows)
+    first = float(out["result"][0])
+    return out.with_columns((pl.col("result") / first - 1).alias("result_vs_current"))

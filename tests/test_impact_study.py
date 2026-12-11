@@ -118,3 +118,35 @@ def test_charts_render(study: Study, tmp_path: Path) -> None:
     ):
         plot(study, tmp_path / name)
         assert (tmp_path / name).stat().st_size > 10_000
+
+
+def test_business_case_by_hand() -> None:
+    from pdscore.impact import business_case
+
+    y = np.asarray([0, 0, 1, 0, 1])
+    amount = np.full(5, 100.0)
+    old = np.asarray([0.1, 0.2, 0.3, 0.4, 0.5])  # approves the bad loan at position 2
+    new = np.asarray([0.1, 0.2, 0.9, 0.3, 0.8])  # ranks both bad loans last
+    p = ImpactParams(lgd=0.5, margin=0.2)
+    bc = business_case(y, amount, new, old, approval=0.6, same_risk_approval=0.8, params=p)
+    cur, vol, risk = bc.row(0, named=True), bc.row(1, named=True), bc.row(2, named=True)
+    assert cur["lent"] == pytest.approx(100.0)
+    assert cur["loss"] == pytest.approx(100 * 50 / 300)
+    assert vol["loss"] == 0.0
+    assert vol["result"] > cur["result"]
+    assert risk["lent"] == pytest.approx(100 * 400 / 300)
+    assert bc["result_vs_current"][0] == 0.0
+
+
+def test_study_business_case(study: Study) -> None:
+    bc = {r["scenario"]: r for r in study.business.iter_rows(named=True)}
+    assert set(bc) == {
+        "current policy (bureau ranking)",
+        "scorecard, same volume",
+        "scorecard, same risk",
+    }
+    assert bc["scorecard, same risk"]["approval"] >= bc["scorecard, same volume"]["approval"]
+    assert (
+        bc["scorecard, same volume"]["default_rate"]
+        <= bc["current policy (bureau ranking)"]["default_rate"] + 0.01
+    )

@@ -29,7 +29,8 @@ def app_test(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Any]:
 def test_model_page(app_test: Callable[[str], Any]) -> None:
     at = app_test("model.py")
     assert at.title[0].value == "Model"
-    assert len(at.metric) == 4
+    assert len(at.metric) == 8
+    assert at.metric[0].value.endswith("%")
     assert len(at.dataframe) >= 3
 
 

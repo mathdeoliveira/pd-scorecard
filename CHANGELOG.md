@@ -19,6 +19,8 @@ First public version.
   Markov chain with an out-of-time backtest.
 - Provisions (PDD) by stage, simplified from IFRS 9 and CMN Resolution 4,966: 12-month PD
   in stage 1, lifetime PD from roll rates in stage 2, PD 1 in stage 3.
+- Bottom line: revenue, credit loss and result per 100 lent, current policy against the
+  scorecard at the same volume and at the same risk; shown first in the README and the app.
 - Backtest before and after the model on the same vintages (FPD30, Ever/Over, PDD, result),
   against the bureau cut to the same volume; early warning by vintage from a rate card by
   grade; calibrated against re-calibrated PD (matured window and early read); outlook table

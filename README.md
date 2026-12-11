@@ -29,6 +29,38 @@ with a faithfulness check in front of every answer.
 > explicações escritas por IA (Claude) a partir dos motivos do próprio modelo, com um
 > verificador de fidelidade testado com erros plantados. Nenhum número vem de uma
 > instituição real.
+>
+> **O resultado (simulação, mediana de 20 bases sintéticas):** com a mesma inadimplência da
+> política de referência, o modelo aprova 88% em vez de 80% e gera 9% mais resultado; com o mesmo volume,
+> corta cerca de 10% da perda. Na virada do ciclo, ele mostra que a PD ficou baixa e avisa
+> até o 6º mês, não no 12º.
+
+## The bottom line
+
+**Same risk, more credit: in synthetic data, holding the baseline policy's default rate,
+the scorecard approves 88% of the booked applicants instead of 80% and earns 9% more simulated
+result. When the cycle turns, it shows the PD running low and raises the alarm by month 6,
+not month 12.**
+
+Medians across 20 synthetic datasets, out-of-time vintages, illustrative economics (LGD
+60%, net margin 20%). The baseline policy ranks by the bureau score and approves 80%.
+
+| What changes | Baseline policy | With the scorecard |
+|---|---|---|
+| Approval at the same default rate | 80% | 88% |
+| Money lent at the same default rate | 100 | 108.6 |
+| Simulated result at the same default rate | 100 | 109.3 (103.5 to 112.0) |
+| Credit loss at the same approval (80%) | 100 | 90.5 (86.0 to 102.7) |
+| Downturn vintages flagged before month 12 | none | 51 of 56, by month 6 |
+| Declines explained with the model's own reasons | no | every one, each AI text checked |
+
+**The problem it found.** The baseline policy is not wrong because it approves too much: it
+approves the wrong people (the loans the bureau ranking keeps and the scorecard drops default
+more than the ones the scorecard brings in) and it uses a PD level that does not follow the
+cycle. In the downturn the riskiest grades are priced hundreds of basis points below their
+risk and the provision runs short. Re-calibrated from the early read, 6 of 7 grades pass
+the Jeffreys test on the last vintages; with the long-run level, or re-calibrated on matured
+data, only 2 do.
 
 ![strategy curve](docs/img/strategy_curve.png)
 
@@ -282,7 +314,7 @@ parameter is made up.
 
 ```bash
 uv sync
-uv run pytest            # 73 tests, ~98% coverage, no network
+uv run pytest            # 75 tests, ~98% coverage, no network
 uv run ruff check . && uv run ruff format --check .
 uv run mypy              # strict
 uv run pre-commit install

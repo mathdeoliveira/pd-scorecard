@@ -40,6 +40,54 @@ def md_table(frame: pl.DataFrame) -> str:
     return "\n".join([head, sep, *rows])
 
 
+def bottom_line_section(study: Study, table: pl.DataFrame) -> list[str]:
+    def med(col: str) -> float:
+        return float(np.median(table[col].to_numpy()))
+
+    def rng(col: str) -> str:
+        s = table[col].to_numpy()
+        return f"{s.min():+.1%} to {s.max():+.1%}"
+
+    bc = study.business.select(
+        "scenario",
+        pl.col("approval").map_elements(lambda x: pct(x, 0), return_dtype=pl.String),
+        pl.col("lent").map_elements(lambda x: f"{x:.1f}", return_dtype=pl.String),
+        pl.col("default_rate").map_elements(pct, return_dtype=pl.String).alias("default rate"),
+        pl.col("revenue").map_elements(lambda x: f"{x:.2f}", return_dtype=pl.String),
+        pl.col("loss").map_elements(lambda x: f"{x:.2f}", return_dtype=pl.String),
+        pl.col("result").map_elements(lambda x: f"{x:.2f}", return_dtype=pl.String),
+        pl.col("result_vs_current")
+        .map_elements(lambda x: f"{x:+.1%}", return_dtype=pl.String)
+        .alias("result vs current"),
+    )
+    w = table.select(pl.col("caught_early").sum(), pl.col("target_breaches").sum()).row(0)
+    return [
+        "## Bottom line (simulation)",
+        "",
+        "Medians across the 20 synthetic datasets, out-of-time window, illustrative economics "
+        "(LGD 60%, net margin 20%). The baseline policy ranks by the bureau score and approves "
+        "80% of the booked loans.",
+        "",
+        "* **Same risk, more business:** holding the baseline default rate, the scorecard "
+        f"approves {pct(med('same_risk_approval'), 0)} instead of 80%, lends "
+        f"{med('lent_same_risk'):+.1%} and earns {med('result_same_risk'):+.1%} of simulated "
+        f"result ({rng('result_same_risk')}).",
+        f"* **Same volume, less loss:** at 80% approval, the credit loss changes by "
+        f"{med('loss_same_volume'):+.1%} and the result by {med('result_same_volume'):+.1%}.",
+        "* **The problem it found:** the PD level does not follow the cycle. In the downturn "
+        "the riskiest grades are priced below their risk and the provision runs short. The "
+        f"early indicators flagged {w[0]} of the {w[1]} vintages that breached, by month on "
+        "book 6 at the latest, instead of month 12.",
+        "* **Explainable:** every decline carries the model's own reasons, and every "
+        "AI-written explanation passes a check that catches all planted errors.",
+        "",
+        "Seed-42 run, per 100 lent by the current policy:",
+        "",
+        md_table(bc),
+        "",
+    ]
+
+
 def metrics_section(study: Study) -> list[str]:
     rows = [
         {
@@ -544,6 +592,7 @@ def main() -> None:
         f"Scorecard: {len(sc.features)} variables ({', '.join(sc.features)}). "
         "Full selection trail in [decisions.md](decisions.md).",
         "",
+        *bottom_line_section(study, table),
         *metrics_section(study),
         *calibration_section(study),
         *portfolio_section(study),

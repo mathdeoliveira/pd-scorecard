@@ -28,6 +28,7 @@ from pdscore.impact import (
     ImpactParams,
     SwapSet,
     approval_at_same_risk,
+    business_case,
     cutoff_comparison,
     pricing_table,
     strategy_curve,
@@ -81,6 +82,8 @@ class Study:
     swap: SwapSet
     same_risk_approval: float
     pricing_oot: pl.DataFrame
+    #: Revenue, loss and result per 100 lent by the current policy, out of time.
+    business: pl.DataFrame
     #: Ever 30, ever 90 and over 90 by vintage and month on book.
     vintages: pl.DataFrame
     #: FPD, ever and over rates per vintage: the monthly vintage report.
@@ -231,6 +234,9 @@ def run_study(
         swap=swap,
         same_risk_approval=same_risk,
         pricing_oot=pricing,
+        business=business_case(
+            y_oot, amount, pd_oot, bureau_risk, reference_approval, same_risk, p
+        ),
         vintages=performance_curves(data),
         vintage_report=vintage_table(data),
         roll_rates=roll,
@@ -283,6 +289,17 @@ def stability(seeds: tuple[int, ...] = (42, *range(1, 20)), n: int = 72_000) -> 
             "ks_cutoff_approval": st.cutoffs[0].approval,
             "ks_cutoff_loss": 1 - st.cutoffs[0].profit / st.cutoffs[1].profit,
         }
+        bc = {r["scenario"]: r for r in st.business.iter_rows(named=True)}
+        cur, vol, risk = (
+            bc["current policy (bureau ranking)"],
+            bc["scorecard, same volume"],
+            bc["scorecard, same risk"],
+        )
+        row["loss_same_volume"] = vol["loss"] / cur["loss"] - 1
+        row["result_same_volume"] = vol["result_vs_current"]
+        row["lent_same_risk"] = risk["lent"] / 100 - 1
+        row["revenue_same_risk"] = risk["revenue"] / cur["revenue"] - 1
+        row["result_same_risk"] = risk["result_vs_current"]
         ba = st.before_after.filter(pl.col("window") == "out of time")
         for scen, key in (
             ("before", "before"),
