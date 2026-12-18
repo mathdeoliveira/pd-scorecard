@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
 from pdscore import Study
 from pdscore.data import generate_applications
@@ -59,7 +60,8 @@ def test_variables_ignore_everything_after_the_decision(history: History) -> Non
         pl.concat([history.bureau_monthly, month]),
     )
     after = build_features(flooded)
-    assert after.equals(before)
+    # Same values; averages may differ in the last bit with the number of threads.
+    assert_frame_equal(after, before, check_exact=False, abs_tol=1e-12)
     leaky = build_features(flooded, point_in_time=False)
     assert not leaky.equals(before)
 
