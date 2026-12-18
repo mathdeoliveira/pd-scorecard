@@ -5,12 +5,13 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **An application PD model built the way a credit team needs it: target chosen against five
-alternatives and defined in SQL, validated out of time by vintage, tested as a GLM, judged
-against LightGBM, XGBoost and CatBoost, explained with reason codes and SHAP, priced,
-provisioned, backtested before and after on the portfolio metrics the market reads (FPD,
-Ever/Over 30-60-90, roll rates, PDD by stage), documented in a model card, tracked in
-MLflow, monitored month by month against pre-set triggers, and explained in plain language
-by AI that is checked for every claim it makes.**
+alternatives and defined in SQL, variables built from raw bureau history as of the
+application date, validated out of time by vintage, tested as a GLM, judged against
+LightGBM, XGBoost and CatBoost, explained with reason codes and SHAP, priced, provisioned,
+backtested before and after on the portfolio metrics the market reads (FPD, Ever/Over
+30-60-90, roll rates, PDD by stage), documented in a model card, tracked in MLflow,
+monitored month by month against pre-set triggers, and explained in plain language by AI
+that is checked for every claim it makes.**
 
 A probability-of-default model is only worth what it changes in the business: who gets
 approved, at what price, with how much provision. This repository builds a scorecard end to
@@ -21,22 +22,24 @@ with a faithfulness check in front of every answer.
 > 🇧🇷 **Resumo em português.** Modelo de PD de concessão (scorecard) de ponta a ponta, com
 > dados **sintéticos** de empréstimo pessoal: público e target escolhidos com evidência
 > (ponto de não retorno do atraso, maturação, cinco definições alternativas e
-> indeterminados), binning monotônico com WoE/IV, regressão logística em pontos, calibração
-> ancorada na tendência central, validação fora do tempo (Gini, KS, teste de Jeffreys, PSI),
-> leitura estatística do scorecard como GLM no statsmodels (Wald, razão de verossimilhança,
-> VIF, Hosmer-Lemeshow), desafiantes LightGBM, XGBoost e CatBoost com monotonicidade,
-> julgados por uma regra fixada antes, SHAP comparado aos motivos do scorecard, target e
-> curvas de safra também em SQL (DuckDB), model card gerado a cada versão, relatório mensal
-> de monitoramento com gatilhos (PSI, CSI, indicadores precoces, Gini e calibração),
-> rastreio no MLflow com teste de paridade do modelo servido, impacto no negócio (swap set,
-> curva de estratégia, corte por custo contra corte no KS, preço por rating), métricas de
-> carteira (FPD, Ever e Over 30/60/90 por MOB, curvas de safra, roll rate como cadeia de
-> Markov), PDD por estágio no espírito da Res. CMN 4.966, backtest de antes e depois do
-> modelo nesses indicadores (contra o bureau com o mesmo volume), alerta precoce por safra,
-> PD calibrada contra recalibrada, expectativa para as próximas safras, segmentos de
-> política explicáveis e explicações escritas por IA (Claude) a partir dos motivos do
-> próprio modelo, com um verificador de fidelidade testado com erros plantados. Nenhum
-> número vem de uma instituição real.
+> indeterminados), variáveis construídas a partir do histórico bruto de bureau e de
+> consultas na data da proposta (janelas, médias, tendências e recência do atraso, em Python
+> e em SQL, com teste de vazamento), binning monotônico com WoE/IV, regressão logística em
+> pontos, calibração ancorada na tendência central, validação fora do tempo (Gini, KS, teste
+> de Jeffreys, PSI), leitura estatística do scorecard como GLM no statsmodels (Wald, razão
+> de verossimilhança, VIF, Hosmer-Lemeshow), desafiantes LightGBM, XGBoost e CatBoost com
+> monotonicidade, julgados por uma regra fixada antes, SHAP comparado aos motivos do
+> scorecard, target e curvas de safra também em SQL (DuckDB), model card gerado a cada
+> versão, relatório mensal de monitoramento com gatilhos (PSI, CSI, indicadores precoces,
+> Gini e calibração), rastreio no MLflow com teste de paridade do modelo servido, impacto no
+> negócio (swap set, curva de estratégia, corte por custo contra corte no KS, preço por
+> rating), métricas de carteira (FPD, Ever e Over 30/60/90 por MOB, curvas de safra, roll
+> rate como cadeia de Markov), PDD por estágio no espírito da Res. CMN 4.966, backtest de
+> antes e depois do modelo nesses indicadores (contra o bureau com o mesmo volume), alerta
+> precoce por safra, PD calibrada contra recalibrada, expectativa para as próximas safras,
+> segmentos de política explicáveis e explicações escritas por IA (Claude) a partir dos
+> motivos do próprio modelo, com um verificador de fidelidade testado com erros plantados.
+> Nenhum número vem de uma instituição real.
 >
 > **O resultado (simulação, mediana de 20 bases sintéticas):** com a mesma inadimplência da
 > política de referência, o modelo aprova 88% em vez de 80% e gera 9% mais resultado; com o mesmo volume,
@@ -86,9 +89,14 @@ would see only half of the 12-month bads. Five alternative targets were fitted a
 and the loans 30-89 days late that never reach 90+ stay in as goods.
 Finding 13 · `target`, `sql/target_definitions.sql`
 
-**2. Variables.** Monotonic binning with WoE and IV; variables are dropped for low IV, for
-correlation above 0.6 or for a flipped sign, and every drop is logged with its evidence.
-`binning`, `scorecard`, [decision log](docs/decisions.md)
+**2. Variables.** Thirteen variables are built from raw inquiries and monthly bureau
+snapshots, only with what existed before the application date: windows from 30 to 365 days,
+averages, maximums, trends and recency of delinquency. The same definitions run in SQL and
+are tested row by row, and a test floods the tables with records from after the decision to
+prove the variables do not move. Then monotonic binning with WoE and IV; variables are
+dropped for low IV, for correlation above 0.6 or for a flipped sign, and every drop is
+logged with its evidence. Finding 15 · `history`, `features`, `sql/features.sql`,
+[feature catalog](docs/feature_catalog.md), [decision log](docs/decisions.md)
 
 **3. Training.** A logistic scorecard in points, against six challengers (LightGBM, XGBoost,
 CatBoost, two scikit-learn boostings and a logistic on raw variables), judged by a rule
@@ -116,7 +124,7 @@ matured vintages can. Finding 14 · `monitoring`
 
 **8. Documentation and production.** A model card and a decision log generated with every
 version; MLflow runs with the challengers nested and a pyfunc model that is reloaded and
-scores with zero difference; CI with ruff, strict mypy and 96 tests. `model_card`,
+scores with zero difference; CI with ruff, strict mypy and 100 tests. `model_card`,
 `tracking`, `.github/workflows`
 
 Stack: Python, Polars (pandas at the library edges), NumPy, SciPy, scikit-learn,
@@ -128,6 +136,7 @@ the Anthropic API.
 | Question | Where | CLI |
 |---|---|---|
 | Who enters the model, and why is the bad 90+ days within 12 months? | `target_study`, `sql/target_definitions.sql` | `examples/case_study.py` |
+| Which variables come from the raw bureau history, and does any of them leak? | `build_features`, `sql/features.sql`, `feature_study` | `pdscore build --out out` |
 | Which variables earn a place, and why were the others dropped? | `fit_scorecard`, decision log | `pdscore build --out out` |
 | Does the model order risk out of time, better than the bureau score alone? | `validation`, paired bootstrap | `pdscore build` |
 | Is the PD at the right level, grade by grade? | `calibration_table` (Jeffreys test) | `pdscore build` |
@@ -333,6 +342,21 @@ grows over time: a real shift in the population, caught.
 Example reports: [2025-01](docs/monitoring/monitoring_2025-01.md) and
 [2025-12](docs/monitoring/monitoring_2025-12.md).
 
+**15. Variables from the raw history: a small gain, and a large lesson.** Built from raw
+inquiries and monthly bureau snapshots, the history rebuilds `inquiries_90d` and
+`revolving_utilization` (to the fourth decimal) in 20 of 20 datasets. The scorecard refitted
+with the 13 new variables (v2) keeps 2 to 4 of them, such as balance growth over 6 months,
+inquiries in the last 30 days and months since the last late month, and adds 0.010 of out-
+of-time Gini (-0.005 to +0.023; 0.347 against 0.340). It passes the rule in 7 of 20
+datasets, and at 80% approval the default rate moves from 8.1% to 8.0%: a candidate for the
+next redevelopment, not a reason to redevelop now. The same variables built from the whole
+table, without the date filter, reach a test Gini of 0.916 against 0.352. Scored on what
+production sees, that model falls to 0.222 out of time, below the scorecard in production,
+with a mean PD at 24% of the observed rate. The IV review above 0.5 flags 8 to 10 of its
+variables: the check exists for exactly this. Synthetic caveat: how much the history reveals
+is a parameter of the generator. Every variable is described in the [feature
+catalog](docs/feature_catalog.md).
+
 Every number above also goes into the [model card](docs/model_card.md), regenerated with
 each version, and into the MLflow run when the build is logged.
 
@@ -376,6 +400,17 @@ uv run pdscore ai-eval --writer replay --lang pt-BR                  # re-checks
   over 90+ at MOB 12) are each fitted with the same scorecard and compared out of time;
   loans 30-89 days late that never reach 90+ (indeterminates) are kept as goods, and the
   study refits without them to show what dropping them would do.
+- **Feature engineering.** Raw tables: inquiries with their dates and monthly bureau
+  snapshots (revolving limit and balance, worst delinquency bucket across tradelines). An
+  inquiry counts only if it happened strictly before the application date, so the lender's
+  own inquiry is out; a snapshot counts only if its month ended before the application
+  month. From them: inquiries in 30, 180 and 365 days and the share made in the last 90;
+  utilization averaged over 3 and 12 months, its maximum and its trend (months 1-3 against
+  4-6); balance growth over 6 months; worst delinquency in 3 and 12 months, months since the
+  last late month and how many. The rebuilt `inquiries_90d` and `revolving_utilization`
+  must match the application table. A scorecard v2 on the 15 application variables plus
+  these 13 goes through the same selection and is judged by the challengers' rule. The
+  leakage check builds the same variables from the whole table and runs the same pipeline.
 - **Binning.** Numeric features start from 20 quantile bins; adjacent bins merge until the
   bad rate is monotonic and every bin holds 5% of the sample. Missing values get their own
   bin. WoE is `ln(%goods / %bads)` with light smoothing.
@@ -459,11 +494,19 @@ grows over time and a downturn hits the last six vintages. A legacy policy (bure
 and two knock-outs) decides who is booked, and only booked loans have outcomes. Every
 parameter is made up.
 
+`generate_history` draws the raw bureau history of the same applicants: dated inquiries
+from 12 months before the application to 2 months after, and monthly bureau snapshots over
+the same span. The 90 days before the application add up to `inquiries_90d` and the month
+before holds `revolving_utilization`. Part of the default shock that no application
+variable explains moves the history, each time with its own noise: utilization climbs,
+inquiries bunch up in the last 90 days, delinquency shows up on other tradelines. The rows
+after the application reflect the outcome, which is what makes them a leak.
+
 ## Development
 
 ```bash
 uv sync
-uv run pytest            # 96 tests, ~98% coverage, no network
+uv run pytest            # 100 tests, ~98% coverage, no network
 uv run ruff check . && uv run ruff format --check .
 uv run mypy              # strict
 uv run pre-commit install
@@ -487,9 +530,9 @@ uv run pre-commit install
 - The target study runs on the generator's assumptions: when loans default, how they roll
   and how many cure are made up. It shows how the definition is chosen; on a real portfolio
   these tables decide it.
-- The application variables arrive ready at the decision date. Building them from raw
-  bureau, account or transaction history (time windows, trends, worst delinquency) is not
-  covered here.
+- The raw history covers one bureau's inquiries and monthly snapshots. There is no account
+  or transaction data (bank statements, Open Finance), and how much the history reveals
+  about the hidden risk is a parameter of the generator.
 - The synthetic data stop booking at the last vintage, so in the later monitoring months
   the stability checks reuse the last month with applications.
 - The SHAP comparison covers one challenger (LightGBM). SHAP explains the model, not the

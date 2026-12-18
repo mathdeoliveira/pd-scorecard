@@ -146,6 +146,22 @@ The same WoE columns refitted as an unpenalized binomial GLM (statsmodels): Wald
 
 Hosmer-Lemeshow by PD decile: test sample statistic 7.9 (p = 0.642); out of time 65.2 (p = 3.7e-10). The fit holds where the model was developed and breaks in the downturn, as the Jeffreys test by grade shows.
 
+## Variables from the raw bureau history
+
+13 variables built from raw inquiries and monthly bureau snapshots, only with what existed before the application date (full list in [feature_catalog.md](feature_catalog.md); the same SQL in `pdscore/sql/features.sql`). Rebuilt from the same raw tables, `inquiries_90d` and `revolving_utilization` match the application table: yes. Highest IV:
+
+| feature | window | iv | iv if leaky | in_v2 |
+|---|---|---|---|---|
+| util_avg_3m | 3 months | 0.096 | 0.771 |  |
+| balance_growth_6m | 6 months | 0.086 | 2.027 | yes |
+| util_trend_6m | 6 months | 0.083 | 2.972 |  |
+| worst_dpd_12m | 12 months | 0.079 | 1.332 |  |
+| delinquent_months_12m | 12 months | 0.079 | 1.317 |  |
+
+**Scorecard v2.** Refitted with them, it keeps inq_30d, balance_growth_6m, months_since_delinquent. Out-of-time Gini 0.307 -> 0.317, gain +0.010 [-0.004, +0.024], log-loss gain +0.0007 [-0.0007, +0.0022]: it does not pass the rule; this version stays. Default rate at 80% approval 8.8% with v1, 8.7% with v2.
+
+**The leak.** The same pipeline on the same variables built from the whole table (no date filter: the lender's own inquiry and what the applicant did after the decision) reaches a test Gini of 0.906, against 0.348 built correctly. Scored on what production sees, its out-of-time Gini is 0.173 and its mean PD is 24% of the observed rate. The IV review (above 0.5) flags 8 of its variables.
+
 ## Machine-learning challengers
 
 Rule, logged as D10 before any challenger was scored: OOT Gini gain over the champion with the 95% paired-bootstrap interval entirely above +0.00 and an OOT log-loss gain whose interval is entirely above zero. Otherwise the champion stays: simpler and explainable.
@@ -336,6 +352,14 @@ One run is one draw. The whole study was repeated on 20 independent synthetic da
 | Hosmer-Lemeshow passes (p >= 0.05): test / out of time | 20 / 0 of 20 seeds |
 | Declines whose main reason is in the LightGBM SHAP top 3 | 93% (81% to 97%) |
 | Overlap of the top-3 reasons, scorecard and SHAP | 72% (62% to 85%) |
+| Rebuilt snapshot variables match the application table | 20 of 20 seeds |
+| Engineered variables kept by scorecard v2 | 4 (2 to 4) |
+| OOT Gini gain of scorecard v2 over v1 | +0.010 (-0.005 to +0.023) |
+| Seeds where scorecard v2 passes the rule | 7 of 20 |
+| Default rate at 80% approval, v1 / v2 | 8.1% (7.5% to 8.8%) / 8.0% (7.5% to 8.7%) |
+| Test Gini, leaky build / built as of the application date | 0.916 (0.882 to 0.947) / 0.352 (0.326 to 0.394) |
+| Leaky build scored on what production sees: OOT Gini | 0.222 (0.157 to 0.264) |
+| Leaky build in production: mean PD over observed | 24% (18% to 30%) |
 | Loans 30+ / 60+ days by MOB 6 that went on to 90+ | 80% (78% to 82%) / 92% (90% to 93%) |
 | 12-month bads already seen at MOB 6 | 50% (49% to 52%) |
 | OOT Gini on the chosen target, scorecard fitted on ever 30+ / ever 90+ by MOB 6 / chosen | 0.340 / 0.333 / 0.340 |

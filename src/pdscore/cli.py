@@ -14,6 +14,7 @@ import polars as pl
 from pdscore.ai_eval import checker_sensitivity, evaluate, sample_cases
 from pdscore.explain import decision_facts
 from pdscore.faithfulness import check
+from pdscore.features import catalog_markdown
 from pdscore.llm import MODEL, ClaudeWriter, ReplayWriter, TemplateWriter, Writer
 from pdscore.model_card import model_card
 from pdscore.monitoring import monitor, monitoring_history, monitoring_markdown
@@ -75,7 +76,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         study.curve.write_csv(out / "strategy_curve.csv")
         study.log.write(out / "decisions.md")
         (out / "model_card.md").write_text(model_card(study), encoding="utf-8")
-        print(f"\nWrote scorecard, tables, decision log and model card to {out}")
+        (out / "feature_catalog.md").write_text(catalog_markdown(study.features), encoding="utf-8")
+        print(f"\nWrote scorecard, tables, decision log, model card and feature catalog to {out}")
     if args.mlflow:
         from pdscore.tracking import log_study
 

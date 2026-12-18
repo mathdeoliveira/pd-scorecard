@@ -16,6 +16,7 @@ import polars as pl
 
 from pdscore import report
 from pdscore.ai_eval import EvalReport, checker_sensitivity, evaluate, sample_cases
+from pdscore.features import catalog_markdown
 from pdscore.llm import ReplayWriter, TemplateWriter
 from pdscore.model_card import model_card
 from pdscore.monitoring import monitor, monitoring_history, monitoring_markdown
@@ -429,6 +430,51 @@ def target_section(study: Study) -> list[str]:
     ]
 
 
+def features_section(study: Study) -> list[str]:
+    f = study.features
+    used = f.catalog.filter(pl.col("in_v2"))["feature"].to_list()
+    top = (
+        f.catalog.sort("iv", descending=True)
+        .head(5)
+        .select(
+            "feature",
+            "window",
+            pl.col("iv").round(3),
+            pl.col("iv_if_leaky").round(3).alias("iv if leaky"),
+            pl.col("in_v2").map_elements(lambda v: "yes" if v else "", return_dtype=pl.String),
+        )
+    )
+    verdict = "passes the rule" if f.accepted else "does not pass the rule; this version stays"
+    return [
+        "## Variables from the raw bureau history",
+        "",
+        f"{f.catalog.height} variables built from raw inquiries and monthly bureau snapshots, "
+        "only with what existed before the application date (full list in "
+        "[feature_catalog.md](feature_catalog.md); the same SQL in "
+        "`pdscore/sql/features.sql`). Rebuilt from the same raw tables, `inquiries_90d` and "
+        f"`revolving_utilization` match the application table: "
+        f"{'yes' if f.snapshot_consistent else 'no'}. Highest IV:",
+        "",
+        md_table(top),
+        "",
+        f"**Scorecard v2.** Refitted with them, it keeps {', '.join(used) or 'none of them'}. "
+        f"Out-of-time Gini {f.gini_oot_v1:.3f} -> {f.gini_oot_v2:.3f}, gain "
+        f"{f.gain.estimate:+.3f} [{f.gain.low:+.3f}, {f.gain.high:+.3f}], log-loss gain "
+        f"{f.logloss_gain.estimate:+.4f} [{f.logloss_gain.low:+.4f}, "
+        f"{f.logloss_gain.high:+.4f}]: it {verdict}. Default rate at 80% approval "
+        f"{pct(f.bad_rate_80_v1)} with v1, {pct(f.bad_rate_80_v2)} with v2.",
+        "",
+        "**The leak.** The same pipeline on the same variables built from the whole table "
+        "(no date filter: the lender's own inquiry and what the applicant did after the "
+        f"decision) reaches a test Gini of {f.gini_test_leaky:.3f}, against "
+        f"{f.gini_test_v2:.3f} built correctly. Scored on what production sees, its "
+        f"out-of-time Gini is {f.gini_oot_leaky_in_production:.3f} and its mean PD is "
+        f"{f.level_leaky_in_production:.0%} of the observed rate. The IV review (above 0.5) "
+        f"flags {len(f.leaky_flagged)} of its variables.",
+        "",
+    ]
+
+
 def monitoring_section(study: Study) -> list[str]:
     hist = monitoring_history(study)
     names = {
@@ -811,7 +857,41 @@ def stability_section(table: pl.DataFrame) -> list[str]:
             f"{int((table['monitor_csi_flags'] == 18).sum())} of {n}",
         },
     ]
-    rows = rows + stat_rows + shap_rows + lifecycle_rows
+    feature_rows = [
+        {
+            "result": "Rebuilt snapshot variables match the application table",
+            "median (min to max)": f"{int(table['snapshot_consistent'].sum())} of {n} seeds",
+        },
+        {
+            "result": "Engineered variables kept by scorecard v2",
+            "median (min to max)": span("v2_engineered_used", "{:.0f}"),
+        },
+        {
+            "result": "OOT Gini gain of scorecard v2 over v1",
+            "median (min to max)": span("v2_gain", "{:+.3f}"),
+        },
+        {
+            "result": "Seeds where scorecard v2 passes the rule",
+            "median (min to max)": f"{int(table['v2_passes_rule'].sum())} of {n}",
+        },
+        {
+            "result": "Default rate at 80% approval, v1 / v2",
+            "median (min to max)": f"{p('v1_bad_rate_80')} / {p('v2_bad_rate_80')}",
+        },
+        {
+            "result": "Test Gini, leaky build / built as of the application date",
+            "median (min to max)": f"{span('leaky_gini_test')} / {span('v2_gini_test')}",
+        },
+        {
+            "result": "Leaky build scored on what production sees: OOT Gini",
+            "median (min to max)": span("leaky_gini_production"),
+        },
+        {
+            "result": "Leaky build in production: mean PD over observed",
+            "median (min to max)": span("leaky_level_production", "{:.0%}"),
+        },
+    ]
+    rows = rows + stat_rows + shap_rows + feature_rows + lifecycle_rows
     return [
         "## Stability across synthetic datasets",
         "",
@@ -879,6 +959,7 @@ def main() -> None:
     report.plot_explanations(study, IMG / "explanations.png")
     study.log.write(DOCS / "decisions.md")
     (DOCS / "model_card.md").write_text(model_card(study), encoding="utf-8")
+    (DOCS / "feature_catalog.md").write_text(catalog_markdown(study.features), encoding="utf-8")
     mon = DOCS / "monitoring"
     mon.mkdir(exist_ok=True)
     for month in ("2025-01", "2025-12"):
@@ -904,6 +985,7 @@ def main() -> None:
         *calibration_section(study),
         *portfolio_section(study),
         *statistics_section(study),
+        *features_section(study),
         *challengers_section(study),
         *explainability_section(study),
         *sql_section(study),

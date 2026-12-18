@@ -1,4 +1,4 @@
-# Model card: application PD scorecard, version 0.3.0
+# Model card: application PD scorecard, version 0.4.0
 
 Generated from the study on 2026-12-17, synthetic dataset seed 42 (72,000 applications). Every number below comes from synthetic data and illustrates the method; none describes a real lender.
 
@@ -59,6 +59,8 @@ Production coefficients are L2-penalized; the GLM columns refit the same WoE wit
 | debt_to_income | 0.014 | -0.712 | -0.730 [-1.155, -0.306] | 7.5e-04 | 8.1e-04 | 1.01 |
 
 McFadden pseudo R2 0.047; AIC 10,540 on 19,128 loans. Largest gap between the penalized and the GLM coefficients: 0.031.
+
+**Redevelopment candidate.** 13 variables built from the raw bureau history as of the application date (inquiry windows, utilization averages and trends, recent delinquency; catalog in `docs/feature_catalog.md`). The scorecard refitted with them (v2) keeps 3 and reaches an out-of-time Gini of 0.317 against 0.307: gain +0.010 [-0.004, +0.024], below the rule: this version stays.
 
 ## 5. Performance
 

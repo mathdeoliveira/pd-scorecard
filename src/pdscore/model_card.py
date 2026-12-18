@@ -16,6 +16,7 @@ from importlib.metadata import PackageNotFoundError, version
 import polars as pl
 
 from pdscore.data import FEATURES
+from pdscore.features import ENGINEERED
 from pdscore.pipeline import Study
 
 #: Monitoring triggers used in this project (illustrative, to be set by each lender).
@@ -55,6 +56,12 @@ def model_card(study: Study, generated: date | None = None) -> str:
     sc = study.model.scorecard
     split = study.split
     ts = study.target
+    fs = study.features
+    v2_verdict = (
+        "passes the rule: next step is independent validation"
+        if fs.accepted
+        else "below the rule: this version stays"
+    )
     nr = {r["threshold"]: r["went_on_to_90"] for r in ts.no_return.iter_rows(named=True)}
     nr30, nr60 = nr["30+ days"], nr["60+ days"]
     cap = {r["target"]: r["captures_chosen_bads"] for r in ts.comparison.iter_rows(named=True)}
@@ -180,6 +187,14 @@ def model_card(study: Study, generated: date | None = None) -> str:
         f"McFadden pseudo R2 {study.glm.pseudo_r2:.3f}; AIC {study.glm.aic:,.0f} on "
         f"{study.glm.n:,} loans. Largest gap between the penalized and the GLM coefficients: "
         f"{study.glm.max_penalty_shift:.3f}.",
+        "",
+        f"**Redevelopment candidate.** {len(ENGINEERED)} variables built from the raw bureau "
+        "history as of the application date (inquiry windows, utilization averages and "
+        "trends, recent delinquency; catalog in `docs/feature_catalog.md`). The scorecard "
+        f"refitted with them (v2) keeps {int(fs.catalog['in_v2'].sum())} and reaches an "
+        f"out-of-time Gini of {fs.gini_oot_v2:.3f} against {fs.gini_oot_v1:.3f}: gain "
+        f"{fs.gain.estimate:+.3f} [{fs.gain.low:+.3f}, {fs.gain.high:+.3f}], "
+        f"{v2_verdict}.",
         "",
         "## 5. Performance",
         "",

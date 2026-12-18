@@ -18,6 +18,7 @@ from typing import Any
 import polars as pl
 
 from pdscore.data import DPD_COLUMNS
+from pdscore.history import History
 
 OUTCOMES: tuple[str, ...] = (*DPD_COLUMNS, "bad_12m", "fpd30", "mob_bad", "true_pd")
 
@@ -86,3 +87,15 @@ def target_definitions(frame: pl.DataFrame) -> pl.DataFrame:
     """The candidate targets of :mod:`pdscore.target`, one row per booked loan."""
     _, performance = raw_tables(frame)
     return _run(query_text("target_definitions"), {"performance": performance})
+
+
+def engineered_features(history: History) -> pl.DataFrame:
+    """The variables of :mod:`pdscore.features`, built in SQL from the raw history."""
+    return _run(
+        query_text("features"),
+        {
+            "applications": history.applications,
+            "inquiries": history.inquiries,
+            "bureau_monthly": history.bureau_monthly,
+        },
+    )

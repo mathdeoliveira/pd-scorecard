@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (2026-12)
+
+- Raw bureau history (`pdscore.history.generate_history`): dated inquiries and monthly
+  bureau snapshots (revolving limit and balance, worst delinquency across tradelines) for
+  the same applicants, from 12 months before the application to 2 months after. It rebuilds
+  `inquiries_90d` and `revolving_utilization` exactly, and part of the default shock that no
+  application variable explains moves it. The application data are unchanged.
+- Feature engineering as of the application date (`pdscore.features`): 13 variables
+  (inquiry windows, utilization averages, maximum and trend, balance growth, worst and
+  recent delinquency), the same in SQL (`sql/features.sql`) and tested row by row, plus a
+  test that floods the tables with post-decision records and checks nothing moves.
+- Scorecard v2 on the application and engineered variables, judged against the production
+  scorecard by the challengers' rule, and a leakage check: the same variables built from
+  the whole table, measured in development and on what production sees.
+- Feature catalog (`docs/feature_catalog.md`, also written by `pdscore build --out`).
+
 ## 0.3.0 (2026-12)
 
 - Population and target study (`pdscore.target`): population funnel from applications to

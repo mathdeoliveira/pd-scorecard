@@ -24,7 +24,9 @@ from pdscore.challengers import ChallengerResult, LightGBMChallenger, run_challe
 from pdscore.data import Split, generate_applications, split_samples
 from pdscore.decisions import DecisionLog
 from pdscore.explainability import ExplanationComparison, compare_explanations
+from pdscore.features import FeatureStudy, feature_study
 from pdscore.glm import GLMReport, HosmerLemeshow, glm_report, hosmer_lemeshow
+from pdscore.history import generate_history
 from pdscore.impact import (
     CutoffChoice,
     ImpactParams,
@@ -126,6 +128,8 @@ class Study:
     explanations: ExplanationComparison | None
     #: Population funnel, point of no return, maturity, alternative targets, indeterminates.
     target: TargetStudy
+    #: Variables built from the raw bureau history, scorecard v2 and the leakage check.
+    features: FeatureStudy
     seed: int
     n: int
 
@@ -233,6 +237,8 @@ def run_study(
             f"SHAP additivity error {explanations.additivity_error:.1e}",
         )
 
+    fs = feature_study(data, split, generate_history(n=n, seed=seed), model, log)
+
     amount = oot["requested_amount"].to_numpy()
     curve = strategy_curve(y_oot, amount, pd_oot, bureau_risk, p)
     swap = swap_set(y_oot, amount, pd_oot, bureau_risk, reference_approval, p)
@@ -334,6 +340,7 @@ def run_study(
         hosmer_lemeshow=hl,
         explanations=explanations,
         target=ts,
+        features=fs,
         seed=seed,
         n=n,
     )
@@ -425,6 +432,20 @@ def stability(seeds: tuple[int, ...] = (42, *range(1, 20)), n: int = 72_000) -> 
         row["indeterminate_flattery"] = ind.gini_excluded_flattered - ind.gini_excluded
         row["indeterminate_level_kept"] = ind.level_kept
         row["indeterminate_level_dropped"] = ind.level_excluded
+        f = st.features
+        row["v2_gini_oot"] = f.gini_oot_v2
+        row["v2_gain"] = f.gain.estimate
+        row["v2_gain_low"] = f.gain.low
+        row["v2_passes_rule"] = f.accepted
+        row["v2_engineered_used"] = int(f.catalog["in_v2"].sum())
+        row["v2_bad_rate_80"] = f.bad_rate_80_v2
+        row["v1_bad_rate_80"] = f.bad_rate_80_v1
+        row["leaky_gini_test"] = f.gini_test_leaky
+        row["v2_gini_test"] = f.gini_test_v2
+        row["leaky_gini_production"] = f.gini_oot_leaky_in_production
+        row["leaky_level_production"] = f.level_leaky_in_production
+        row["leaky_flagged"] = len(f.leaky_flagged)
+        row["snapshot_consistent"] = f.snapshot_consistent
         hist = monitoring_history(st)
         k = {c: hist[c].to_list() for c in hist.columns}
 

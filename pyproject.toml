@@ -1,6 +1,6 @@
 [project]
 name = "pd-scorecard"
-version = "0.3.0"
+version = "0.4.0"
 description = "An application PD scorecard built end to end: monotonic WoE binning, calibration, out-of-time validation, statistical tests, LightGBM/XGBoost/CatBoost challengers, SHAP, model card, SQL target, MLflow tracking, business impact, and AI-written decision explanations checked for faithfulness."
 readme = "README.md"
 requires-python = ">=3.12"

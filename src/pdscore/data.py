@@ -141,13 +141,35 @@ def macro_factor(month_index: np.ndarray, months: int) -> np.ndarray:
     return np.asarray(cycle + downturn, dtype=np.float64)
 
 
-def generate_applications(
-    n: int = 72_000,
-    seed: int = 42,
-    start: date = date(2023, 1, 1),
-    months: int = 24,
-    policy: LegacyPolicy | None = None,
-) -> pl.DataFrame:
+@dataclass(frozen=True)
+class Latent:
+    """What the generator knows and the applications table does not show.
+
+    Kept so the raw bureau history (:mod:`pdscore.history`) can be drawn from the same
+    applicants: ``z`` is the latent quality and ``shock`` the part of the default log-odds
+    that the application snapshot does not explain.
+    """
+
+    z: np.ndarray
+    shock: np.ndarray
+    month: np.ndarray
+    channel: np.ndarray
+    thin: np.ndarray
+    utilization: np.ndarray
+    inquiries_90d: np.ndarray
+    bad: np.ndarray
+    booked: np.ndarray
+    start: date
+    months: int
+
+
+def _draw(
+    n: int,
+    seed: int,
+    start: date,
+    months: int,
+    policy: LegacyPolicy | None,
+) -> tuple[pl.DataFrame, Latent]:
     """Draw ``n`` applications spread over ``months`` monthly vintages.
 
     Outcomes are filled only where ``booked`` is true. ``bad_12m`` means the loan reached 90+
@@ -230,7 +252,8 @@ def generate_applications(
         + 0.10 * (term >= 36)
         + macro_factor(month, months)
     )
-    true_pd = _sigmoid(logit + rng.normal(0.0, 0.55, n))
+    shock = rng.normal(0.0, 0.55, n)  # risk the application snapshot does not explain
+    true_pd = _sigmoid(logit + shock)
     bad = rng.random(n) < true_pd
     # Month on book when the loan first reached 90 days past due (earliest is month 4).
     mob_weights = 0.85 ** np.arange(9)
@@ -273,7 +296,7 @@ def generate_applications(
         nan_to_null=True,
     )
     outcome = pl.col("booked")
-    return frame.with_columns(
+    out = frame.with_columns(
         *(
             pl.when(outcome).then(pl.Series(paths[:, k])).otherwise(None).cast(pl.Int8).alias(c)
             for k, c in enumerate(DPD_COLUMNS)
@@ -286,6 +309,39 @@ def generate_applications(
         .cast(pl.Int64)
         .alias("mob_bad"),
     )
+    latent = Latent(
+        z=z,
+        shock=shock,
+        month=month,
+        channel=chan,
+        thin=thin,
+        utilization=utilization,
+        inquiries_90d=inquiries,
+        bad=bad,
+        booked=booked,
+        start=start,
+        months=months,
+    )
+    return out, latent
+
+
+def generate_applications(
+    n: int = 72_000,
+    seed: int = 42,
+    start: date = date(2023, 1, 1),
+    months: int = 24,
+    policy: LegacyPolicy | None = None,
+) -> pl.DataFrame:
+    """Draw ``n`` applications spread over ``months`` monthly vintages.
+
+    Outcomes are filled only where ``booked`` is true. ``bad_12m`` means the loan reached 90+
+    days past due within its first 12 months on book (ever 90 at month 12), ``mob_bad`` is the
+    month on book when that happened, ``fpd30`` flags a first payment default, and
+    ``dpd_m1`` to ``dpd_m12`` hold the delinquency bucket at each month end (see ``BUCKETS``).
+    The raw bureau history behind some of these variables comes from
+    :func:`pdscore.history.generate_history` with the same ``n`` and ``seed``.
+    """
+    return _draw(n, seed, start, months, policy)[0]
 
 
 @dataclass(frozen=True)
