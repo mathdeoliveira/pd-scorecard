@@ -425,3 +425,46 @@ def plot_early_warning(
     if title:
         ax.set_title(title)
     return _save(fig, path)
+
+
+def plot_explanations(
+    study: Study,
+    path: str | Path | None = None,
+    title: str | None = "What moves the risk in each model",
+) -> Any:
+    """Mean absolute effect on the log-odds by variable: scorecard against TreeSHAP."""
+    ex = study.explanations
+    if ex is None:
+        raise ValueError("the study ran without challengers: no SHAP to plot")
+    plt = _pyplot()
+    imp = ex.importance.sort("shap")
+    n = imp.height
+    y = list(range(n))
+    fig, ax = plt.subplots(figsize=(8, 0.34 * n + 1.4))
+    h = 0.38
+    ax.barh(
+        [v + h / 2 for v in y],
+        imp["scorecard"].fill_null(0.0).to_list(),
+        height=h,
+        color=BLUE,
+        label="scorecard (points, in log-odds)",
+    )
+    ax.barh(
+        [v - h / 2 for v in y],
+        imp["shap"].to_list(),
+        height=h,
+        color=ORANGE,
+        label="LightGBM challenger (mean |SHAP|)",
+    )
+    labels = [
+        v if used else f"{v}  (not in the scorecard)"
+        for v, used in zip(imp["variable"], imp["in_scorecard"], strict=True)
+    ]
+    ax.set_yticks(y, labels)
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="y", visible=False)
+    ax.set_xlabel("mean absolute effect on the log-odds of default, out of time")
+    ax.legend(loc="lower right")
+    if title:
+        ax.set_title(title)
+    return _save(fig, path)

@@ -140,6 +140,51 @@ st.dataframe(
     use_container_width=True,
 )
 
+ex = study.explanations
+if ex is not None:
+    st.subheader("Reason codes against SHAP")
+    st.caption(
+        "Mean absolute effect on the log-odds, out of time: the scorecard's points against "
+        "TreeSHAP of the monotonic LightGBM challenger. On the declines, does the challenger "
+        "give the customer the same main reasons?"
+    )
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Main reason in SHAP top 3", f"{ex.main_reason_in_top3:.0%}")
+    m2.metric("Top-3 overlap", f"{ex.top3_overlap:.0%}")
+    m3.metric("Declines compared", f"{ex.declined:,}")
+    st.pyplot(report.plot_explanations(study, title=None), use_container_width=True)
+
+st.subheader("The scorecard as a statistical model")
+hl = study.hosmer_lemeshow
+st.caption(
+    "Same WoE columns as an unpenalized GLM (statsmodels): Wald and likelihood-ratio tests "
+    f"and VIF. Hosmer-Lemeshow p-value: test {hl['test'].p_value:.3f}, out of time "
+    f"{hl['oot'].p_value:.1e}."
+)
+st.dataframe(
+    study.glm.coefficients.select(
+        "variable",
+        pl.col("production_coefficient")
+        .map_elements(lambda v: f"{v:.3f}", return_dtype=pl.String)
+        .alias("L2 coefficient"),
+        pl.col("coefficient")
+        .map_elements(lambda v: f"{v:.3f}", return_dtype=pl.String)
+        .alias("GLM coefficient"),
+        pl.col("std_error")
+        .map_elements(lambda v: f"{v:.3f}", return_dtype=pl.String)
+        .alias("std. error"),
+        pl.col("p_value")
+        .map_elements(lambda v: f"{v:.1e}", return_dtype=pl.String)
+        .alias("Wald p"),
+        pl.col("lr_p_value")
+        .map_elements(lambda v: f"{v:.1e}", return_dtype=pl.String)
+        .alias("LR test p"),
+        pl.col("vif").round(2).alias("VIF"),
+    ),
+    hide_index=True,
+    use_container_width=True,
+)
+
 st.subheader("Scorecard")
 sc = study.model.scorecard
 feature = st.selectbox("Variable", sc.features)

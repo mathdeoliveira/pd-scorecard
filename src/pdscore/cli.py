@@ -13,6 +13,7 @@ from pdscore.ai_eval import checker_sensitivity, evaluate, sample_cases
 from pdscore.explain import decision_facts
 from pdscore.faithfulness import check
 from pdscore.llm import MODEL, ClaudeWriter, ReplayWriter, TemplateWriter, Writer
+from pdscore.model_card import model_card
 from pdscore.pipeline import Study, run_study
 
 RECORDS = Path("docs/ai/recorded")
@@ -41,6 +42,11 @@ def _summary(study: Study) -> str:
     lines.append(f"PSI of the grade distribution, development vs OOT: {study.psi_grade:.3f}")
     failing = study.calibration_oot.filter(~pl.col("passes"))["grade"].to_list()
     lines.append(f"Grades failing the Jeffreys test out of time: {', '.join(failing) or 'none'}")
+    hl = study.hosmer_lemeshow
+    lines.append(
+        f"Hosmer-Lemeshow p-value: test {hl['test'].p_value:.3f}, out of time "
+        f"{hl['oot'].p_value:.1e}"
+    )
     for c in study.challengers:
         lines.append(
             f"Challenger {c.name}: OOT Gini {c.gini_oot:.3f}, "
@@ -65,7 +71,17 @@ def cmd_build(args: argparse.Namespace) -> int:
         study.pricing_oot.write_csv(out / "pricing_oot.csv")
         study.curve.write_csv(out / "strategy_curve.csv")
         study.log.write(out / "decisions.md")
-        print(f"\nWrote scorecard, tables and decision log to {out}")
+        (out / "model_card.md").write_text(model_card(study), encoding="utf-8")
+        print(f"\nWrote scorecard, tables, decision log and model card to {out}")
+    if args.mlflow:
+        from pdscore.tracking import log_study
+
+        run = log_study(study, args.mlflow)
+        print(
+            f"\nLogged to MLflow: run {run.run_id}, model {run.model_uri}, "
+            f"{run.challenger_runs} challenger runs; serving parity max |diff| "
+            f"{run.parity_max_abs_diff:.1e}"
+        )
     return 0
 
 
@@ -124,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("build", help="fit, validate and measure impact")
     b.add_argument("--out", help="folder for the scorecard, tables and decision log")
     b.add_argument("--no-challengers", action="store_true")
+    b.add_argument(
+        "--mlflow",
+        metavar="URI",
+        help='log the run to MLflow, e.g. "sqlite:///mlflow.db" (needs the tracking extra)',
+    )
     b.set_defaults(func=cmd_build)
 
     for name, func, helptext in (

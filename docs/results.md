@@ -87,6 +87,22 @@ Provision (PDD) on the loans open at the last month end, in stages as in IFRS 9 
 * Provision / balance: **7.9%**; balance over 90 days: 3.9%; coverage of the 90+ balance: **2.0x**.
 * Stage 1 uses the model's 12-month PD. With the true PD, which only synthetic data reveal, the stage-1 provision would be +4.7% of the total provision higher: the calibration gap of the downturn vintages shows up as under-provisioning.
 
+## The scorecard as a statistical model
+
+The same WoE columns refitted as an unpenalized binomial GLM (statsmodels): Wald and likelihood-ratio tests, 95% confidence intervals and the variance inflation factor. McFadden pseudo R2 0.047, AIC 10,540, 19,128 train loans.
+
+| variable | L2 coefficient | GLM coefficient [95% CI] | Wald p | LR test p (drop the variable) | VIF |
+|---|---|---|---|---|---|
+| bureau_score | -0.751 | -0.751 [-0.878, -0.623] | 8.3e-31 | 1.1e-32 | 1.13 |
+| revolving_utilization | -0.574 | -0.582 [-0.752, -0.413] | 1.8e-11 | 2.8e-11 | 1.13 |
+| inquiries_90d | -0.625 | -0.628 [-0.798, -0.457] | 5.3e-13 | 8.2e-13 | 1.07 |
+| credit_history_months | -0.611 | -0.613 [-0.827, -0.399] | 2.1e-08 | 2.2e-08 | 1.08 |
+| monthly_income | -0.557 | -0.579 [-0.890, -0.267] | 2.7e-04 | 2.3e-04 | 1.04 |
+| employment | -1.000 | -1.030 [-1.343, -0.717] | 1.2e-10 | 8.6e-11 | 1.02 |
+| debt_to_income | -0.712 | -0.730 [-1.155, -0.306] | 7.5e-04 | 8.1e-04 | 1.01 |
+
+Hosmer-Lemeshow by PD decile: test sample statistic 7.9 (p = 0.642); out of time 65.2 (p = 3.7e-10). The fit holds where the model was developed and breaks in the downturn, as the Jeffreys test by grade shows.
+
 ## Machine-learning challengers
 
 Rule, logged as D08 before any challenger was scored: OOT Gini gain over the champion with the 95% paired-bootstrap interval entirely above +0.00 and an OOT log-loss gain whose interval is entirely above zero. Otherwise the champion stays: simpler and explainable.
@@ -96,6 +112,37 @@ Rule, logged as D08 before any challenger was scored: OOT Gini gain over the cha
 | logistic_raw | 0.340 | 0.329 | +0.022 [+0.007, +0.036] | +0.0024 [+0.0009, +0.0037] | passes: goes to independent validation |
 | boosting_monotone | 0.336 | 0.314 | +0.007 [-0.010, +0.022] | +0.0004 [-0.0013, +0.0020] | rejected |
 | boosting_free | 0.322 | 0.308 | +0.001 [-0.017, +0.018] | +0.0001 [-0.0017, +0.0020] | rejected |
+| lightgbm_monotone | 0.336 | 0.323 | +0.016 [-0.001, +0.029] | +0.0015 [-0.0001, +0.0031] | rejected |
+| xgboost_monotone | 0.339 | 0.322 | +0.015 [-0.001, +0.030] | +0.0015 [-0.0002, +0.0030] | rejected |
+| catboost_monotone | 0.337 | 0.333 | +0.026 [+0.011, +0.040] | +0.0025 [+0.0011, +0.0040] | passes: goes to independent validation |
+
+## Reason codes against SHAP
+
+Mean absolute effect on the log-odds of default, out of time: the scorecard's points (converted to log-odds) against TreeSHAP of the monotonic LightGBM challenger. On the 1,586 out-of-time applicants the policy declines, the scorecard's main reason is among the challenger's top 3 drivers in 95% of cases and the top-3 reasons overlap by 78%. The challenger's main driver is a variable the scorecard does not use in 0.1% of them. SHAP values add up to the model's log-odds (largest error 5e-15).
+
+![SHAP against points](img/explanations.png)
+
+| variable | scorecard | LightGBM SHAP | rank, scorecard | rank, SHAP |
+|---|---|---|---|---|
+| bureau_score | 0.292 | 0.305 | 1 | 1 |
+| inquiries_90d | 0.154 | 0.13 | 2 | 2 |
+| credit_history_months | 0.117 | 0.1 | 5 | 3 |
+| employment | 0.123 | 0.097 | 4 | 4 |
+| debt_to_income | 0.076 | 0.096 | 6 | 5 |
+| housing | not used | 0.095 | - | 6 |
+| revolving_utilization | 0.151 | 0.088 | 3 | 7 |
+| registry_past_due_ratio | not used | 0.062 | - | 8 |
+| requested_amount | not used | 0.058 | - | 9 |
+| months_at_job | not used | 0.053 | - | 10 |
+| monthly_income | 0.07 | 0.039 | 7 | 11 |
+| channel | not used | 0.034 | - | 12 |
+| term_months | not used | 0.01 | - | 13 |
+| active_loans | not used | 0.004 | - | 14 |
+| negative_records | not used | 0.0 | - | 15 |
+
+## The target in SQL
+
+The modeling table and the vintage curves rebuilt from two raw tables (`applications` and the monthly `performance` history) with the queries in `src/pdscore/sql/`, run on DuckDB: 36,224 booked loans, 0 differences in `bad_12m` and `fpd30` against the Python pipeline, largest gap in the Ever curves 0e+00.
 
 ## Business impact (simulation)
 
@@ -211,6 +258,14 @@ One run is one draw. The whole study was repeated on 20 independent synthetic da
 | Challenger logistic_raw passes the rule | 13 of 20 seeds (Gini gain +0.015 (+0.002 to +0.024)) |
 | Challenger boosting_monotone passes the rule | 0 of 20 seeds (Gini gain +0.002 (-0.018 to +0.011)) |
 | Challenger boosting_free passes the rule | 0 of 20 seeds (Gini gain -0.008 (-0.025 to +0.008)) |
+| Challenger lightgbm_monotone passes the rule | 1 of 20 seeds (Gini gain +0.003 (-0.018 to +0.020)) |
+| Challenger xgboost_monotone passes the rule | 0 of 20 seeds (Gini gain +0.006 (-0.017 to +0.015)) |
+| Challenger catboost_monotone passes the rule | 4 of 20 seeds (Gini gain +0.009 (-0.007 to +0.026)) |
+| Largest GLM p-value among the scorecard variables | 2.4e-03 (3.8e-07 to 4.8e-02) |
+| Largest VIF among the scorecard variables | 1.18 (1.12 to 1.28) |
+| Hosmer-Lemeshow passes (p >= 0.05): test / out of time | 20 / 0 of 20 seeds |
+| Declines whose main reason is in the LightGBM SHAP top 3 | 93% (81% to 97%) |
+| Overlap of the top-3 reasons, scorecard and SHAP | 72% (62% to 85%) |
 
 ## AI-written explanations
 

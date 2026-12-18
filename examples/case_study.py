@@ -16,6 +16,7 @@ import polars as pl
 from pdscore import report
 from pdscore.ai_eval import EvalReport, checker_sensitivity, evaluate, sample_cases
 from pdscore.llm import ReplayWriter, TemplateWriter
+from pdscore.model_card import model_card
 from pdscore.pipeline import Study, run_study, stability
 from pdscore.validation import Interval
 
@@ -260,6 +261,94 @@ def challengers_section(study: Study) -> list[str]:
         f"Rule, logged as {rule.id} before any challenger was scored: {rule.rationale}",
         "",
         md_table(pl.DataFrame(rows)),
+        "",
+    ]
+
+
+def statistics_section(study: Study) -> list[str]:
+    glm = study.glm
+    rows = [
+        {
+            "variable": r["variable"],
+            "L2 coefficient": f"{r['production_coefficient']:+.3f}",
+            "GLM coefficient [95% CI]": f"{r['coefficient']:+.3f} [{r['ci_low']:+.3f}, "
+            f"{r['ci_high']:+.3f}]",
+            "Wald p": f"{r['p_value']:.1e}",
+            "LR test p (drop the variable)": f"{r['lr_p_value']:.1e}",
+            "VIF": f"{r['vif']:.2f}",
+        }
+        for r in glm.coefficients.iter_rows(named=True)
+    ]
+    hl = study.hosmer_lemeshow
+    return [
+        "## The scorecard as a statistical model",
+        "",
+        "The same WoE columns refitted as an unpenalized binomial GLM (statsmodels): Wald "
+        "and likelihood-ratio tests, 95% confidence intervals and the variance inflation "
+        f"factor. McFadden pseudo R2 {glm.pseudo_r2:.3f}, AIC {glm.aic:,.0f}, "
+        f"{glm.n:,} train loans.",
+        "",
+        md_table(pl.DataFrame(rows)),
+        "",
+        f"Hosmer-Lemeshow by PD decile: test sample statistic {hl['test'].statistic:.1f} "
+        f"(p = {hl['test'].p_value:.3f}); out of time {hl['oot'].statistic:.1f} "
+        f"(p = {hl['oot'].p_value:.1e}). The fit holds where the model was developed and "
+        "breaks in the downturn, as the Jeffreys test by grade shows.",
+        "",
+    ]
+
+
+def explainability_section(study: Study) -> list[str]:
+    ex = study.explanations
+    if ex is None:
+        return []
+    imp = ex.importance.select(
+        "variable",
+        pl.col("scorecard").round(3).cast(pl.String).fill_null("not used").alias("scorecard"),
+        pl.col("shap").round(3).alias("LightGBM SHAP"),
+        pl.col("rank_scorecard").cast(pl.String).fill_null("-").alias("rank, scorecard"),
+        pl.col("rank_shap").alias("rank, SHAP"),
+    )
+    return [
+        "## Reason codes against SHAP",
+        "",
+        "Mean absolute effect on the log-odds of default, out of time: the scorecard's points "
+        "(converted to log-odds) against TreeSHAP of the monotonic LightGBM challenger. "
+        f"On the {ex.declined:,} out-of-time applicants the policy declines, the scorecard's "
+        f"main reason is among the challenger's top 3 drivers in {ex.main_reason_in_top3:.0%} "
+        f"of cases and the top-3 reasons overlap by {ex.top3_overlap:.0%}. The challenger's "
+        f"main driver is a variable the scorecard does not use in "
+        f"{ex.main_driver_outside:.1%} of them. SHAP values add up to the model's log-odds "
+        f"(largest error {ex.additivity_error:.0e}).",
+        "",
+        "![SHAP against points](img/explanations.png)",
+        "",
+        md_table(imp),
+        "",
+    ]
+
+
+def sql_section(study: Study) -> list[str]:
+    from pdscore import sql
+
+    oot_start = min(study.split.oot["vintage"].to_list())
+    table = sql.modeling_table(study.data, oot_start)
+    py = study.data.filter(pl.col("booked")).sort("application_id")
+    mismatches = int((table["bad_12m"] != py["bad_12m"]).sum()) + int(
+        (table["fpd30"] != py["fpd30"]).sum()
+    )
+    curves = sql.vintage_curves(study.data).join(
+        study.vintages, on=["vintage", "mob"], suffix="_py"
+    )
+    gap = max(float((curves[c] - curves[f"{c}_py"]).abs().max()) for c in ("ever90", "ever30"))  # type: ignore[arg-type]
+    return [
+        "## The target in SQL",
+        "",
+        "The modeling table and the vintage curves rebuilt from two raw tables "
+        "(`applications` and the monthly `performance` history) with the queries in "
+        "`src/pdscore/sql/`, run on DuckDB: "
+        f"{table.height:,} booked loans, {mismatches} differences in `bad_12m` and `fpd30` "
+        f"against the Python pipeline, largest gap in the Ever curves {gap:.0e}.",
         "",
     ]
 
@@ -514,6 +603,34 @@ def stability_section(table: pl.DataFrame) -> list[str]:
         }
         for c in challengers
     ]
+    shap_rows = []
+    if "shap_main_in_top3" in table.columns:
+        shap_rows = [
+            {
+                "result": "Declines whose main reason is in the LightGBM SHAP top 3",
+                "median (min to max)": span("shap_main_in_top3", "{:.0%}"),
+            },
+            {
+                "result": "Overlap of the top-3 reasons, scorecard and SHAP",
+                "median (min to max)": span("shap_top3_overlap", "{:.0%}"),
+            },
+        ]
+    stat_rows = [
+        {
+            "result": "Largest GLM p-value among the scorecard variables",
+            "median (min to max)": span("glm_max_p", "{:.1e}"),
+        },
+        {
+            "result": "Largest VIF among the scorecard variables",
+            "median (min to max)": span("glm_max_vif", "{:.2f}"),
+        },
+        {
+            "result": "Hosmer-Lemeshow passes (p >= 0.05): test / out of time",
+            "median (min to max)": f"{int((table['hl_p_test'] >= 0.05).sum())} / "
+            f"{int((table['hl_p_oot'] >= 0.05).sum())} of {n} seeds",
+        },
+    ]
+    rows = rows + stat_rows + shap_rows
     return [
         "## Stability across synthetic datasets",
         "",
@@ -578,7 +695,9 @@ def main() -> None:
     report.plot_roll_rates(study, IMG / "roll_rates.png")
     report.plot_before_after(study, IMG / "before_after.png")
     report.plot_early_warning(study, IMG / "early_warning.png")
+    report.plot_explanations(study, IMG / "explanations.png")
     study.log.write(DOCS / "decisions.md")
+    (DOCS / "model_card.md").write_text(model_card(study), encoding="utf-8")
     table = stability()
     table.write_csv(DOCS / "stability.csv")
 
@@ -596,14 +715,17 @@ def main() -> None:
         *metrics_section(study),
         *calibration_section(study),
         *portfolio_section(study),
+        *statistics_section(study),
         *challengers_section(study),
+        *explainability_section(study),
+        *sql_section(study),
         *impact_section(study),
         *backtest_section(study),
         *stability_section(table),
         *ai_section(study),
     ]
     (DOCS / "results.md").write_text("\n".join(lines), encoding="utf-8")
-    print("wrote docs/results.md, docs/decisions.md and docs/img/*.png")
+    print("wrote docs/results.md, docs/decisions.md, docs/model_card.md and docs/img/*.png")
 
 
 if __name__ == "__main__":

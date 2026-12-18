@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0 (2026-12)
+
+- Challengers: LightGBM, XGBoost and CatBoost with monotonic constraints from the binning,
+  next to the scikit-learn ones; early stopping on a slice of train only.
+- Statistical reading of the scorecard: unpenalized binomial GLM (statsmodels) with Wald and
+  likelihood-ratio tests, confidence intervals and VIF; Hosmer-Lemeshow test by PD decile on
+  the test sample and out of time.
+- Reason codes against TreeSHAP of the LightGBM challenger: global importance and agreement
+  of the top reasons on the out-of-time declines; new chart and app panel.
+- Target and vintage curves in SQL (`src/pdscore/sql/`, DuckDB) from raw `applications` and
+  `performance` tables, tested row by row against the Python pipeline.
+- Model card generated from the study for every version (`docs/model_card.md`,
+  `pdscore build --out`).
+- MLflow tracking (`pdscore build --mlflow`): run per study, nested runs per challenger, the
+  model logged as a pyfunc and reloaded to measure serving parity.
+- New optional extras: `sql` (DuckDB, PyArrow) and `tracking` (MLflow). LightGBM, XGBoost,
+  CatBoost and statsmodels are now core dependencies.
+
 ## 0.1.0 (2026-12)
 
 First public version.

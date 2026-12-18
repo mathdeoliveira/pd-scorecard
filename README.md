@@ -4,11 +4,12 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**An application PD model built the way a credit team needs it: validated out of time,
-judged against machine learning, priced, provisioned, backtested before and after on the
-portfolio metrics the market reads (FPD, Ever/Over 30-60-90, roll rates, PDD by stage), with
-an outlook for the next vintages, and explained in plain language by AI that is checked for
-every claim it makes.**
+**An application PD model built the way a credit team needs it: target defined in SQL,
+validated out of time by vintage, tested as a GLM, judged against LightGBM, XGBoost and
+CatBoost, explained with reason codes and SHAP, priced, provisioned, backtested before and
+after on the portfolio metrics the market reads (FPD, Ever/Over 30-60-90, roll rates, PDD by
+stage), documented in a model card, tracked in MLflow, and explained in plain language by
+AI that is checked for every claim it makes.**
 
 A probability-of-default model is only worth what it changes in the business: who gets
 approved, at what price, with how much provision. This repository builds a scorecard end to
@@ -19,8 +20,11 @@ with a faithfulness check in front of every answer.
 > 🇧🇷 **Resumo em português.** Modelo de PD de concessão (scorecard) de ponta a ponta, com
 > dados **sintéticos** de empréstimo pessoal: binning monotônico com WoE/IV, regressão
 > logística em pontos, calibração ancorada na tendência central, validação fora do tempo
-> (Gini, KS, teste de Jeffreys, PSI), desafiantes de machine learning julgados por uma regra
-> fixada antes, impacto no negócio (swap set, curva de estratégia, corte por custo contra
+> (Gini, KS, teste de Jeffreys, PSI), leitura estatística do scorecard como GLM no
+> statsmodels (Wald, razão de verossimilhança, VIF, Hosmer-Lemeshow), desafiantes LightGBM,
+> XGBoost e CatBoost com monotonicidade, julgados por uma regra fixada antes, SHAP comparado
+> aos motivos do scorecard, target e curvas de safra também em SQL (DuckDB), model card
+> gerado a cada versão, rastreio no MLflow com teste de paridade do modelo servido, impacto no negócio (swap set, curva de estratégia, corte por custo contra
 > corte no KS, preço por rating), métricas de carteira (FPD, Ever e Over 30/60/90 por MOB,
 > curvas de safra, roll rate como cadeia de Markov), PDD por estágio no espírito da
 > Res. CMN 4.966, backtest de antes e depois do modelo nesses indicadores (contra o bureau
@@ -64,6 +68,28 @@ data, only 2 do.
 
 ![strategy curve](docs/img/strategy_curve.png)
 
+## What this project shows
+
+The full life cycle of a credit risk model, each step in code you can run and test.
+
+| Step | How it is done here | Where |
+|---|---|---|
+| Population and target | Booked loans, ever 90+ by month 12; target and vintage curves also written in SQL (CTEs, window functions) | `data`, `sql/*.sql` |
+| Feature engineering | Monotonic binning, WoE and IV, correlation and sign checks, every drop logged | `binning`, `scorecard`, `docs/decisions.md` |
+| Training | Logistic scorecard with points; LightGBM, XGBoost, CatBoost and scikit-learn challengers | `scorecard`, `challengers` |
+| Statistics | GLM with Wald and likelihood-ratio tests, VIF; Hosmer-Lemeshow, Jeffreys, paired bootstrap | `glm`, `validation` |
+| Out-of-time validation by vintage | Last 6 vintages held out; Gini, KS and calibration vintage by vintage | `validation`, `pipeline` |
+| Calibration | Platt, anchored to the central tendency; re-calibration from the early read | `calibration`, `backtest` |
+| Explanation for Risk, Policy and audit | Reason codes; SHAP against reason codes; AI-written text under a faithfulness check | `explain`, `explainability`, `faithfulness` |
+| Documentation per version | Generated model card and decision log | `docs/model_card.md` |
+| Monitoring | PSI, Gini by vintage, early warning on FPD and Ever30, segment PSI | `validation`, `backtest`, `policy` |
+| Policy impact before the change | Swap set, cut-off by cost, backtest before and after, policy segments | `impact`, `backtest`, `policy` |
+| Productization | MLflow runs and pyfunc model with serving parity; CI with ruff, strict mypy and pytest | `tracking`, `.github/workflows` |
+
+Stack: Python, Polars (pandas at the library edges), NumPy, SciPy, scikit-learn,
+statsmodels, LightGBM, XGBoost, CatBoost, SQL on DuckDB, MLflow, matplotlib, Streamlit and
+the Anthropic API.
+
 ## What it does
 
 | Question | Where | CLI |
@@ -71,7 +97,9 @@ data, only 2 do.
 | Which variables earn a place, and why were the others dropped? | `fit_scorecard`, decision log | `pdscore build --out out` |
 | Does the model order risk out of time, better than the bureau score alone? | `validation`, paired bootstrap | `pdscore build` |
 | Is the PD at the right level, grade by grade? | `calibration_table` (Jeffreys test) | `pdscore build` |
-| Does machine learning beat it, by a rule fixed in advance? | `run_challengers` | `pdscore build` |
+| Are the variables significant and not redundant? Does the fit hold by decile? | `glm_report`, `hosmer_lemeshow` (statsmodels) | `pdscore build` |
+| Do LightGBM, XGBoost or CatBoost beat it, by a rule fixed in advance? | `run_challengers` | `pdscore build` |
+| Would a boosting model give the customer the same reasons? | `compare_explanations` (TreeSHAP) | `examples/case_study.py` |
 | What is it worth: approval, default rate, result, price? | `impact` | `pdscore build` |
 | Where should the cut-off sit: maximum KS or lowest cost of error? | `cutoff_comparison` | `examples/case_study.py` |
 | How do the vintages run: FPD, Ever/Over 30-60-90 by month on book? | `performance` | `examples/case_study.py` |
@@ -85,18 +113,23 @@ data, only 2 do.
 | Do the conclusions hold on other datasets? | `stability` | `examples/case_study.py` |
 | Why was this applicant declined, in words they can read? | `decision_facts` + writers | `pdscore explain APP-000042` |
 | Can the AI's explanations be trusted? | `faithfulness`, `ai_eval` | `pdscore ai-eval` |
+| How is the target built from raw tables? | `sql/modeling_table.sql`, `sql/vintage_curves.sql` (DuckDB) | `examples/case_study.py` |
+| What does Risk, Policy or audit read about this version? | `model_card` | `pdscore build --out out` |
+| Where are the runs, metrics and the served model? | `tracking.log_study` (MLflow) | `pdscore build --mlflow sqlite:///mlflow.db` |
 
 ## Quick start
 
 ```bash
 git clone https://github.com/mathdeoliveira/pd-scorecard
 cd pd-scorecard
-uv sync                                     # or: pip install -e ".[plots,ai]"
+uv sync                                     # or: pip install -e ".[plots,ai,sql,tracking]"
 
-uv run pdscore build --out out              # fit, validate, challengers, impact
+uv run pdscore build --out out              # fit, validate, challengers, impact, model card
+uv run pdscore build --mlflow sqlite:///mlflow.db   # same, logged to MLflow
+uv run mlflow ui --backend-store-uri sqlite:///mlflow.db  # browse runs and the logged model
 uv run pdscore explain APP-000042 --lang pt-BR
 uv run pdscore ai-eval                      # faithfulness of the template writer
-uv run python examples/case_study.py        # rebuilds docs/ (about 2 minutes)
+uv run python examples/case_study.py        # rebuilds docs/ (about 10 minutes)
 uv run streamlit run app/streamlit_app.py   # web interface (pip: install -e ".[app]")
 ```
 
@@ -117,10 +150,11 @@ print(answer.explanation, check(facts, answer.explanation).passed)
 
 ## Web interface
 
-Six pages on top of the same package: the model and its challengers, calibration and price by
-grade, portfolio monitoring and provisions, the backtest before and after with the outlook
-for the next vintages, business impact with adjustable approval and economics and the policy
-segments, and one decision explained, checked and broken on purpose. Everything runs on
+Six pages on top of the same package: the model, its challengers, SHAP and the GLM tests,
+calibration and price by grade, portfolio monitoring and provisions, the backtest before and
+after with the outlook for the next vintages, business impact with adjustable approval and
+economics and the policy segments, and one decision explained, checked and broken on
+purpose. Everything runs on
 synthetic data generated on the fly.
 
 | Model | Calibration and price |
@@ -152,11 +186,12 @@ and not noise.
 
 ![calibration by grade](docs/img/calibration_oot.png)
 
-**3. Machine learning did not earn its complexity.** Gradient boosting, with and without
-monotonic constraints, never passed the pre-registered rule (0 of 20). A plain logistic
-regression on all raw features passed in 13 of 20 datasets, by about +0.015 Gini: a sign that
-the information-value cut leaves a little on the table, worth revisiting before more
-complex models.
+**3. Machine learning did not earn its complexity, even with the libraries lenders use.**
+Six challengers saw all 15 candidate variables. With monotonic constraints, XGBoost passed
+the pre-registered rule in 0 of 20 datasets, LightGBM in 1 and CatBoost in 4; scikit-learn's
+histogram boosting never did. A plain logistic regression on all raw features passed in 13
+of 20, by about +0.015 Gini: a sign that the information-value cut leaves a little on the
+table (it drops housing, for example), worth revisiting before more complex models.
 
 **4. What it is worth (simulation).** Among booked loans, at 80% approval the default rate
 of the approved goes from 8.8% (bureau ranking) to 8.1% (scorecard), median across datasets.
@@ -221,6 +256,25 @@ or decline decision, monitored by vintage (PSI of the segment mix 0.016 at most)
 variables did not separate risk once the PD was known, so the tree added no rule for them:
 no overlay without evidence.
 
+**11. The statistics behind the points hold, until the cycle turns.** Refitted without the
+penalty as a binomial GLM, every scorecard variable is significant in all 20 datasets (the
+largest p-value is 0.0024 in the median dataset and 0.048 at worst) and no VIF passes 1.3.
+In the seed-42 run the L2 penalty moves no coefficient by more than 0.03. The Hosmer-Lemeshow
+test by PD decile passes on the test sample in 20 of 20 datasets and fails out of time in
+20 of 20: the same downturn the Jeffreys test sees grade by grade.
+
+**12. A boosting model would give the customer almost the same reasons.** On the
+out-of-time declines, the scorecard's main reason is among the top 3 SHAP drivers of the
+monotonic LightGBM in 93% of cases (81% to 97%), and the top 3 reasons overlap by 72%
+(medians). Where they differ, LightGBM spreads weight over variables the scorecard dropped,
+such as housing (low IV) and the registry past-due ratio (correlated with credit history).
+Explaining a boosting model was not the obstacle here; its gain was.
+
+![SHAP against points](docs/img/explanations.png)
+
+Every number above also goes into the [model card](docs/model_card.md), regenerated with
+each version, and into the MLflow run when the build is logged.
+
 ## AI-written explanations, under control
 
 Banks and fintechs keep the decision in a governed, explainable model and use generative AI
@@ -267,9 +321,31 @@ uv run pdscore ai-eval --writer replay --lang pt-BR                  # re-checks
   average PD equals the average of the development vintages' default rates.
 - **Validation.** Gini with bootstrap intervals, paired bootstrap for gains, KS, Brier,
   log-loss, Jeffreys test by grade (ECB, 2019), PSI, Gini by vintage.
-- **Challengers.** Logistic regression on raw features and histogram gradient boosting
-  (with and without monotonic constraints), recalibrated the same way. The acceptance rule
-  is written to the decision log before any challenger is scored.
+- **Statistical tests.** The scorecard refitted as an unpenalized binomial GLM
+  (statsmodels) on the same WoE columns: Wald tests, 95% intervals, a likelihood-ratio test
+  for dropping each variable, VIF, McFadden pseudo R2. Hosmer-Lemeshow by PD decile on the
+  test sample and out of time, next to the Jeffreys test by grade.
+- **Challengers.** Logistic regression on all raw features; gradient boosting from
+  scikit-learn (histogram, with and without monotonic constraints), LightGBM, XGBoost and
+  CatBoost, the three with monotonic constraints taken from the binning. Every challenger
+  sees all 15 candidate variables, stops early on a slice of train only, and is
+  recalibrated the same way as the champion. The acceptance rule is written to the decision
+  log before any challenger is scored.
+- **SHAP against reason codes.** TreeSHAP values of the monotonic LightGBM (computed by
+  LightGBM, checked to add up to the log-odds) against the scorecard's points in log-odds:
+  global importance by variable and, for each out-of-time decline, whether the two models
+  give the same top reasons.
+- **Target in SQL.** The modeling table (`bad_12m`, `mob_bad`, `fpd30`, sample flag) and the
+  vintage curves rebuilt from an `applications` table and a monthly `performance` table with
+  CTEs and window functions, on DuckDB; tests check they match the Python pipeline row by
+  row.
+- **Model card.** `model_card` writes one document per version from the study: intended use,
+  data and target, variables with their tests, performance, calibration, challengers,
+  explainability, limitations, monitoring triggers and sign-off (Mitchell et al., 2019).
+- **Tracking.** `log_study` logs one MLflow run per study (parameters, metrics by sample,
+  scorecard table, decision log, model card), one nested run per challenger, and the model
+  as a pyfunc logged as code. The model is then loaded back from the tracking store and
+  scored again: the serving parity is measured, not assumed.
 - **Impact.** Strategy curve, swap set, approval at equal risk, cut-off at maximum KS against
   the cut-off with the best simulated result, one-period break-even rate and 12-month
   expected loss by grade.
@@ -314,7 +390,7 @@ parameter is made up.
 
 ```bash
 uv sync
-uv run pytest            # 75 tests, ~98% coverage, no network
+uv run pytest            # 88 tests, ~98% coverage, no network
 uv run ruff check . && uv run ruff format --check .
 uv run mypy              # strict
 uv run pre-commit install
@@ -335,6 +411,11 @@ uv run pre-commit install
   needs reject inference or a controlled test. Development vintages are in-sample.
 - The early-read re-calibration assumes the Ever30-at-MOB-3 ratio carries to the 12-month
   target. In these synthetic data it does; in a real portfolio, check it vintage by vintage.
+- The SHAP comparison covers one challenger (LightGBM). SHAP explains the model, not the
+  world: with correlated variables it splits the credit between them, so it is read as a
+  ranking of reasons, not as causal effects.
+- Tracking runs on a local MLflow store. There is no orchestration (Airflow or similar) and
+  no Spark: the data fit in memory, and the SQL runs on DuckDB.
 - The faithfulness check is mechanical: it guarantees facts, numbers and direction, not tone
   or clarity, which still need human review.
 
@@ -350,6 +431,9 @@ uv run pre-commit install
 - Banco Central do Brasil (2021). *Resolução CMN nº 4.966, de 25 de novembro de 2021*.
 - Brown, L. D., Cai, T. T., & DasGupta, A. (2001). Interval estimation for a binomial
   proportion. *Statistical Science*, 16(2), 101–133.
+- Chen, T., & Guestrin, C. (2016). XGBoost: A scalable tree boosting system. In
+  *Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and
+  Data Mining* (pp. 785–794).
 - Consumer Financial Protection Bureau (2022). *Circular 2022-03: Adverse action
   notification requirements in connection with credit decisions based on complex
   algorithms*.
@@ -361,11 +445,29 @@ uv run pre-commit install
   internal models: IRB Pillar I models for credit risk*.
 - Gebara, F. (2026, May 24). Do score à decisão: como criar políticas de crédito
   explicáveis. *Medium*.
+- Hosmer, D. W., Lemeshow, S., & Sturdivant, R. X. (2013). *Applied Logistic Regression*
+  (3rd ed.). Wiley.
 - IFRS Foundation (2014). *IFRS 9 Financial Instruments*. International Accounting
   Standards Board.
+- Ke, G., Meng, Q., Finley, T., Wang, T., Chen, W., Ma, W., Ye, Q., & Liu, T.-Y. (2017).
+  LightGBM: A highly efficient gradient boosting decision tree. In *Advances in Neural
+  Information Processing Systems 30*.
+- Lundberg, S. M., Erion, G., Chen, H., DeGrave, A., Prutkin, J. M., Nair, B., Katz, R.,
+  Himmelfarb, J., Bansal, N., & Lee, S.-I. (2020). From local explanations to global
+  understanding with explainable AI for trees. *Nature Machine Intelligence*, 2, 56–67.
+- Lundberg, S. M., & Lee, S.-I. (2017). A unified approach to interpreting model
+  predictions. In *Advances in Neural Information Processing Systems 30*.
+- Mitchell, M., Wu, S., Zaldivar, A., Barnes, P., Vasserman, L., Hutchinson, B., Spitzer,
+  E., Raji, I. D., & Gebru, T. (2019). Model cards for model reporting. In *Proceedings of
+  the Conference on Fairness, Accountability, and Transparency* (pp. 220–229).
 - Platt, J. (1999). Probabilistic outputs for support vector machines and comparisons to
   regularized likelihood methods. In *Advances in Large Margin Classifiers* (pp. 61–74).
   MIT Press.
+- Prokhorenkova, L., Gusev, G., Vorobev, A., Dorogush, A. V., & Gulin, A. (2018). CatBoost:
+  Unbiased boosting with categorical features. In *Advances in Neural Information
+  Processing Systems 31*.
+- Seabold, S., & Perktold, J. (2010). statsmodels: Econometric and statistical modeling
+  with Python. In *Proceedings of the 9th Python in Science Conference* (pp. 92–96).
 - Siddiqi, N. (2017). *Intelligent Credit Scoring* (2nd ed.). Wiley.
 - Thomas, L., Crook, J., & Edelman, D. (2017). *Credit Scoring and Its Applications*
   (2nd ed.). SIAM.

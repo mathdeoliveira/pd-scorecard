@@ -4,6 +4,11 @@ Each challenger sees every candidate feature (the scorecard kept only some), is 
 the same train sample, recalibrated the same way (Platt on test, anchored to the central
 tendency) and judged out of time. The acceptance rule is written to the decision log
 **before** any challenger is scored, so the result cannot shape the rule.
+
+The gradient-boosting challengers are the libraries credit teams use in production:
+scikit-learn's histogram boosting, LightGBM, XGBoost and CatBoost. The monotonic versions
+take each variable's direction from the scorecard binning, so a riskier value can never
+lower the PD. All of them stop early on a 15% slice of train, never on test or OOT.
 """
 
 from __future__ import annotations
@@ -121,6 +126,137 @@ class _LinearDesign(_Design):
 
 Fitter = Callable[[pl.DataFrame, np.ndarray], Callable[[pl.DataFrame], np.ndarray]]
 
+_ROUNDS = 400
+_RATE = 0.05
+_PATIENCE = 50
+
+
+def _monotone(train: pl.DataFrame, design: _Design) -> list[int]:
+    """+1 where the bad rate rises with the value, -1 where it falls, 0 for categories."""
+    binnings = fit_binning(train, [f for f in FEATURES if f not in design.categorical])
+    return [0 if f in design.categorical else binnings[f].direction for f in FEATURES]
+
+
+def _early_stop_mask(n: int, share: float = 0.15) -> np.ndarray:
+    """Rows of train held back only to stop the boosting rounds."""
+    return np.random.default_rng(0).random(n) < share
+
+
+class LightGBMChallenger:
+    """LightGBM fitted on every candidate feature, with TreeSHAP contributions."""
+
+    def __init__(self, train: pl.DataFrame, y: np.ndarray, monotone: bool = True) -> None:
+        import lightgbm as lgb
+
+        self.design = _Design(train, FEATURES)
+        x = self.design.matrix(train)
+        stop = _early_stop_mask(len(y))
+        cat = [i for i, c in enumerate(self.design.categorical_mask) if c]
+        self.model = lgb.LGBMClassifier(
+            n_estimators=_ROUNDS,
+            learning_rate=_RATE,
+            num_leaves=15,
+            min_child_samples=100,
+            reg_lambda=1.0,
+            subsample=0.8,
+            subsample_freq=1,
+            colsample_bytree=0.8,
+            monotone_constraints=_monotone(train, self.design) if monotone else None,
+            monotone_constraints_method="advanced",
+            random_state=0,
+            n_jobs=1,
+            verbose=-1,
+        ).fit(
+            x[~stop],
+            y[~stop],
+            eval_X=(x[stop],),
+            eval_y=(y[stop],),
+            categorical_feature=cat,
+            callbacks=[lgb.early_stopping(_PATIENCE, verbose=False)],
+        )
+
+    def predict(self, frame: pl.DataFrame) -> np.ndarray:
+        proba = np.asarray(self.model.predict_proba(self.design.matrix(frame)))
+        return np.asarray(proba[:, 1])
+
+    def contributions(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """TreeSHAP values in log-odds of a bad, one column per feature, plus the base value.
+
+        Each row adds up exactly to the model's raw log-odds (Lundberg et al., 2020).
+        """
+        raw = np.asarray(self.model.predict(self.design.matrix(frame), pred_contrib=True))
+        cols = {f: raw[:, j] for j, f in enumerate(FEATURES)}
+        return pl.DataFrame({**cols, "base_value": raw[:, -1]})
+
+
+def _lightgbm(monotone: bool) -> Fitter:
+    def fit(train: pl.DataFrame, y: np.ndarray) -> Callable[[pl.DataFrame], np.ndarray]:
+        return LightGBMChallenger(train, y, monotone).predict
+
+    return fit
+
+
+def _xgboost(train: pl.DataFrame, y: np.ndarray) -> Callable[[pl.DataFrame], np.ndarray]:
+    import xgboost as xgb
+
+    design = _Design(train, FEATURES)
+    x = design.matrix(train)
+    stop = _early_stop_mask(len(y))
+    model = xgb.XGBClassifier(
+        n_estimators=_ROUNDS,
+        learning_rate=_RATE,
+        max_depth=4,
+        min_child_weight=20,
+        reg_lambda=1.0,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        tree_method="hist",
+        enable_categorical=True,
+        feature_types=["c" if c else "q" for c in design.categorical_mask],
+        monotone_constraints=tuple(_monotone(train, design)),
+        early_stopping_rounds=_PATIENCE,
+        eval_metric="logloss",
+        random_state=0,
+        n_jobs=1,
+    ).fit(x[~stop], y[~stop], eval_set=[(x[stop], y[stop])], verbose=False)
+    return lambda f: np.asarray(model.predict_proba(design.matrix(f))[:, 1])
+
+
+def _catboost(train: pl.DataFrame, y: np.ndarray) -> Callable[[pl.DataFrame], np.ndarray]:
+    from catboost import CatBoostClassifier, Pool
+
+    design = _Design(train, FEATURES)
+    numeric = [f for f in FEATURES if f not in design.categorical]
+    cat_idx = [FEATURES.index(f) for f in design.categorical]
+    signs = _monotone(train, design)
+    constraints = {j: s for j, s in enumerate(signs) if j not in cat_idx and s != 0}
+
+    def pool(frame: pl.DataFrame, label: np.ndarray | None = None) -> Pool:
+        data = frame.select(
+            *(
+                pl.col(f).fill_null("missing") if f in design.categorical else pl.col(f)
+                for f in FEATURES
+            )
+        ).to_pandas()
+        data[numeric] = data[numeric].astype("float64")
+        return Pool(data, label=label, cat_features=cat_idx)
+
+    stop = _early_stop_mask(len(y))
+    keep, held = pl.Series(~stop), pl.Series(stop)
+    model = CatBoostClassifier(
+        iterations=_ROUNDS,
+        learning_rate=_RATE,
+        depth=4,
+        l2_leaf_reg=3.0,
+        monotone_constraints=constraints,
+        early_stopping_rounds=_PATIENCE,
+        random_seed=0,
+        thread_count=1,
+        verbose=0,
+        allow_writing_files=False,
+    ).fit(pool(train.filter(keep), y[~stop]), eval_set=pool(train.filter(held), y[stop]))
+    return lambda f: np.asarray(model.predict_proba(pool(f))[:, 1])
+
 
 def _logistic_raw(train: pl.DataFrame, y: np.ndarray) -> Callable[[pl.DataFrame], np.ndarray]:
     design = _LinearDesign(train, FEATURES)
@@ -158,10 +294,26 @@ CHALLENGERS: dict[str, tuple[str, Fitter]] = {
         _logistic_raw,
     ),
     "boosting_monotone": (
-        "Gradient boosting with monotonic constraints taken from the binning",
+        "Histogram gradient boosting (scikit-learn) with monotonic constraints from the binning",
         _boosting(monotone=True),
     ),
-    "boosting_free": ("Gradient boosting without constraints", _boosting(monotone=False)),
+    "boosting_free": (
+        "Histogram gradient boosting (scikit-learn) without constraints",
+        _boosting(monotone=False),
+    ),
+    "lightgbm_monotone": (
+        "LightGBM with monotonic constraints taken from the binning",
+        _lightgbm(monotone=True),
+    ),
+    "xgboost_monotone": (
+        "XGBoost with monotonic constraints taken from the binning",
+        _xgboost,
+    ),
+    "catboost_monotone": (
+        "CatBoost with monotonic constraints taken from the binning (ordered target "
+        "statistics for the categories)",
+        _catboost,
+    ),
 }
 
 

@@ -13,3 +13,8 @@ out/
 *.parquet
 .claude/
 .env
+
+# MLflow (pdscore build --mlflow)
+mlflow.db
+mlartifacts/
+mlruns/

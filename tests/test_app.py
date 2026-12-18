@@ -29,7 +29,8 @@ def app_test(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Any]:
 def test_model_page(app_test: Callable[[str], Any]) -> None:
     at = app_test("model.py")
     assert at.title[0].value == "Model"
-    assert len(at.metric) == 8
+    assert len(at.metric) == 11  # 8 headline metrics + 3 on reason codes vs SHAP
+    assert any(s.value == "Reason codes against SHAP" for s in at.subheader)
     assert at.metric[0].value.endswith("%")
     assert len(at.dataframe) >= 3
 

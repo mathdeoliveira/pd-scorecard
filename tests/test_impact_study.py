@@ -7,6 +7,7 @@ import polars as pl
 import pytest
 
 from pdscore import Study
+from pdscore.challengers import CHALLENGERS
 from pdscore.cli import main
 from pdscore.impact import (
     ImpactParams,
@@ -78,7 +79,7 @@ def test_study_headlines(study: Study) -> None:
     assert study.gain_over_bureau.estimate > 0
     assert study.swap.bad_rate_new <= study.swap.bad_rate_old
     assert study.same_risk_approval >= study.swap.approval
-    assert len(study.challengers) == 3
+    assert len(study.challengers) == len(CHALLENGERS)
     assert study.pricing_oot["grade"].to_list() == sorted(study.pricing_oot["grade"].to_list())
     assert study.log.entries[0].stage == "data"
     assert study.provisions["stage"].to_list() == [1, 2, 3]

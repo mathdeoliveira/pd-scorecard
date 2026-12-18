@@ -1,4 +1,4 @@
-"""The whole study in one call: data, model, validation, challengers and impact."""
+"""The whole study in one call: data, model, validation, challengers, explanations and impact."""
 
 from __future__ import annotations
 
@@ -20,9 +20,11 @@ from pdscore.backtest import (
     version_check,
     warning_summary,
 )
-from pdscore.challengers import ChallengerResult, run_challengers
+from pdscore.challengers import ChallengerResult, LightGBMChallenger, run_challengers
 from pdscore.data import Split, generate_applications, split_samples
 from pdscore.decisions import DecisionLog
+from pdscore.explainability import ExplanationComparison, compare_explanations
+from pdscore.glm import GLMReport, HosmerLemeshow, glm_report, hosmer_lemeshow
 from pdscore.impact import (
     CutoffChoice,
     ImpactParams,
@@ -115,6 +117,14 @@ class Study:
     policy_tree: PolicyTree
     segments_oot: pl.DataFrame
     params: ImpactParams
+    #: The scorecard refitted as an unpenalized GLM: Wald, likelihood-ratio and VIF.
+    glm: GLMReport
+    #: Hosmer-Lemeshow test by PD decile, on the test sample and out of time.
+    hosmer_lemeshow: dict[str, HosmerLemeshow]
+    #: Reason codes of the scorecard against TreeSHAP of the LightGBM challenger.
+    explanations: ExplanationComparison | None
+    seed: int
+    n: int
 
 
 def _y(frame: pl.DataFrame) -> np.ndarray:
@@ -160,6 +170,35 @@ def run_study(
     gv = gini_by_vintage(booked, model.pd(booked), TARGET)
 
     challengers = tuple(run_challengers(split, model, log)) if with_challengers else ()
+
+    glm = glm_report(model.scorecard, split.train, TARGET)
+    worst_p = float(glm.coefficients["p_value"].max())  # type: ignore[arg-type]
+    max_vif = float(glm.coefficients["vif"].max())  # type: ignore[arg-type]
+    log.add(
+        "fit",
+        "Statistical reading of the scorecard (unpenalized GLM)",
+        "Same WoE columns, no L2 penalty: Wald and likelihood-ratio tests for every variable "
+        "and the VIF, so a validator can check significance and redundancy.",
+        f"largest p-value {worst_p:.1e}; largest VIF {max_vif:.2f}; "
+        f"largest shift from the L2 coefficients {glm.max_penalty_shift:.3f}",
+    )
+    hl = {
+        name: hosmer_lemeshow(_y(f), model.pd(f))
+        for name, f in (("test", split.test), ("oot", split.oot))
+    }
+    explanations = None
+    if with_challengers:
+        lgbm = LightGBMChallenger(split.train, _y(split.train))
+        explanations = compare_explanations(model, lgbm, split.oot, Policy().pd_cutoff(model))
+        log.add(
+            "explainability",
+            "Reason codes against TreeSHAP of the LightGBM challenger",
+            "On the out-of-time applicants the policy declines: does the challenger give the "
+            "same main reasons the scorecard gives the customer?",
+            f"main reason in the challenger's top 3: {explanations.main_reason_in_top3:.0%}; "
+            f"top-3 overlap {explanations.top3_overlap:.0%}; "
+            f"SHAP additivity error {explanations.additivity_error:.1e}",
+        )
 
     amount = oot["requested_amount"].to_numpy()
     curve = strategy_curve(y_oot, amount, pd_oot, bureau_risk, p)
@@ -258,6 +297,11 @@ def run_study(
         policy_tree=tree,
         segments_oot=segments_oot,
         params=p,
+        glm=glm,
+        hosmer_lemeshow=hl,
+        explanations=explanations,
+        seed=seed,
+        n=n,
     )
 
 
@@ -323,5 +367,14 @@ def stability(seeds: tuple[int, ...] = (42, *range(1, 20)), n: int = 72_000) -> 
         for c in st.challengers:
             row[f"{c.name}_accepted"] = c.accepted
             row[f"{c.name}_gain"] = c.gini_gain.estimate
+            row[f"{c.name}_gini_oot"] = c.gini_oot
+        row["glm_max_p"] = st.glm.coefficients["p_value"].max()
+        row["glm_max_vif"] = st.glm.coefficients["vif"].max()
+        row["hl_p_test"] = st.hosmer_lemeshow["test"].p_value
+        row["hl_p_oot"] = st.hosmer_lemeshow["oot"].p_value
+        if st.explanations is not None:
+            row["shap_main_in_top3"] = st.explanations.main_reason_in_top3
+            row["shap_top3_overlap"] = st.explanations.top3_overlap
+            row["shap_main_outside"] = st.explanations.main_driver_outside
         rows.append(row)
     return pl.DataFrame(rows)
