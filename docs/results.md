@@ -21,6 +21,49 @@ Seed-42 run, per 100 lent by the current policy:
 | scorecard, same volume | 80% | 102.1 | 8.8% | 18.60 | 5.48 | 13.12 | +1.8% |
 | scorecard, same risk | 82% | 104.2 | 9.0% | 18.96 | 5.62 | 13.35 | +3.5% |
 
+## Population and target
+
+Who enters the model, and why the bad is 90+ days within 12 months. Synthetic data: the timing of default, the roll rates and the cures are assumptions of the generator, so these tables show how the choice is made.
+
+| step | rows | share_of_applications | why_rows_leave |
+|---|---|---|---|
+| applications | 72,000 | 100.0% | everyone who applied |
+| approved by the legacy policy | 48,732 | 67.7% | declined: no loan, no outcome |
+| booked | 36,224 | 50.3% | approved but not taken up: no outcome |
+| 12 months observed | 36,224 | 50.3% | a loan enters only with its whole window |
+| development vintages | 27,281 | 37.9% | the rest is held out of time |
+
+**Where loans stop coming back.** Of the loans that first reached each threshold by month on book 6:
+
+| threshold | loans reaching it by MOB 6 | went on to 90+ by MOB 12 | current again at MOB 12 |
+|---|---|---|---|
+| 30+ days | 2107 | 79.0% | 38.6% |
+| 60+ days | 1595 | 91.6% | 30.0% |
+| 90+ days | 1194 | 100.0% | 25.0% |
+
+**How long the window must be.**
+
+| mob | ever 90+ | share of the 12-month bads already seen | monthly hazard of a first 90+ |
+|---|---|---|---|
+| 3 | 0.0% | 0.0% | 0.00% |
+| 4 | 1.7% | 19.6% | 1.65% |
+| 6 | 4.4% | 51.9% | 1.28% |
+| 9 | 6.8% | 80.4% | 0.78% |
+| 12 | 8.4% | 100.0% | 0.47% |
+
+**Five alternatives, each with the scorecard refitted on it.**
+
+| definition | bad rate (dev) | bads in train | variables | OOT Gini on itself | OOT Gini on 90+ by MOB 12 | catches the 12-month 90+ bads |
+|---|---|---|---|---|---|---|
+| ever 30+ by MOB 12 | 12.0% | 2304 | 8 | 0.324 | 0.315 | 100% |
+| ever 60+ by MOB 12 | 9.8% | 1863 | 7 | 0.32 | 0.317 | 100% |
+| ever 90+ by MOB 6 | 4.4% | 837 | 7 | 0.285 | 0.299 | 52% |
+| ever 90+ by MOB 9 | 6.8% | 1292 | 9 | 0.304 | 0.319 | 80% |
+| ever 90+ by MOB 12 | 8.4% | 1609 | 7 | 0.307 | 0.307 | 100% |
+| over 90+ by MOB 12 | 6.8% | 1292 | 8 | 0.308 | 0.322 | 81% |
+
+**Indeterminates.** Loans that reached 30+ but never 90+ are 3.6% of development; 76% of them are current at MOB 12. Refitted without them, the out-of-time Gini on all loans is 0.308 against 0.307 with them as goods, but 0.324 if measured without them too: the flattering number a development report would show. The mean PD over the observed bad rate in development goes from 1.00 to 1.05. They stay in, as goods.
+
 ## Discrimination
 
 | sample | loans | default rate | mean PD | Gini [95% CI] | KS | Brier |
@@ -105,7 +148,7 @@ Hosmer-Lemeshow by PD decile: test sample statistic 7.9 (p = 0.642); out of time
 
 ## Machine-learning challengers
 
-Rule, logged as D08 before any challenger was scored: OOT Gini gain over the champion with the 95% paired-bootstrap interval entirely above +0.00 and an OOT log-loss gain whose interval is entirely above zero. Otherwise the champion stays: simpler and explainable.
+Rule, logged as D10 before any challenger was scored: OOT Gini gain over the champion with the 95% paired-bootstrap interval entirely above +0.00 and an OOT log-loss gain whose interval is entirely above zero. Otherwise the champion stays: simpler and explainable.
 
 | challenger | Gini test | Gini OOT | Gini gain OOT [95% CI] | log-loss gain OOT [95% CI] | result |
 |---|---|---|---|---|---|
@@ -228,6 +271,33 @@ Constrained tree over the PD and three policy variables outside the model, in th
 | 6 | 13.5% < pd <= 17.0% | 2184 | 8% | 15.2% | review |
 | 7 | pd > 17.0% | 1369 | 5% | 21.8% | decline |
 
+## Monthly monitoring
+
+`pdscore monitor --as-of YYYY-MM` runs the report the credit team would read each month after go-live (the first out-of-time vintage), using only what was known at that month end. Status of each trigger, month by month:
+
+| month | PSI grade | max CSI | Gini drop | Jeffreys | early indicators | Hosmer-Lemeshow | overall |
+|---|---|---|---|---|---|---|---|
+| 2024-07 | ok | ok | n/a | n/a | n/a | n/a | ok |
+| 2024-08 | ok | ok | n/a | n/a | n/a | n/a | ok |
+| 2024-09 | ok | ok | n/a | n/a | ok | n/a | ok |
+| 2024-10 | ok | ok | n/a | n/a | ok | n/a | ok |
+| 2024-11 | ok | ok | n/a | n/a | ok | n/a | ok |
+| 2024-12 | ok | ok | review | n/a | ok | n/a | review |
+| 2025-01 | ok | ok | review | n/a | act | n/a | act |
+| 2025-02 | ok | ok | review | n/a | act | n/a | act |
+| 2025-03 | ok | ok | ok | n/a | act | n/a | act |
+| 2025-04 | ok | ok | ok | n/a | act | n/a | act |
+| 2025-05 | ok | ok | review | n/a | act | n/a | act |
+| 2025-06 | ok | ok | review | n/a | act | n/a | act |
+| 2025-07 | ok | ok | review | ok | act | ok | act |
+| 2025-08 | ok | ok | review | ok | act | ok | act |
+| 2025-09 | ok | ok | ok | ok | act | ok | act |
+| 2025-10 | ok | ok | review | ok | act | ok | act |
+| 2025-11 | ok | ok | review | review | act | act | act |
+| 2025-12 | ok | ok | review | review | act | act | act |
+
+The early indicators reach **act** in 2025-01; the calibration tests on matured vintages first flag in 2025-11. The stability checks stay green: in this downturn the applicants look the same, they just pay worse, so a PSI-only monitor would miss it. Example reports: [2025-01](monitoring/monitoring_2025-01.md) and [2025-12](monitoring/monitoring_2025-12.md).
+
 ## Stability across synthetic datasets
 
 One run is one draw. The whole study was repeated on 20 independent synthetic datasets (seeds in `docs/stability.csv`); the table shows the median and the range.
@@ -266,6 +336,17 @@ One run is one draw. The whole study was repeated on 20 independent synthetic da
 | Hosmer-Lemeshow passes (p >= 0.05): test / out of time | 20 / 0 of 20 seeds |
 | Declines whose main reason is in the LightGBM SHAP top 3 | 93% (81% to 97%) |
 | Overlap of the top-3 reasons, scorecard and SHAP | 72% (62% to 85%) |
+| Loans 30+ / 60+ days by MOB 6 that went on to 90+ | 80% (78% to 82%) / 92% (90% to 93%) |
+| 12-month bads already seen at MOB 6 | 50% (49% to 52%) |
+| OOT Gini on the chosen target, scorecard fitted on ever 30+ / ever 90+ by MOB 6 / chosen | 0.340 / 0.333 / 0.340 |
+| Indeterminates in development | 3.5% (3.2% to 3.7%) |
+| Gini flattered by measuring without the indeterminates | +0.013 (+0.010 to +0.017) |
+| Mean PD over observed in development: indeterminates kept / dropped | 1.00 / 1.05 |
+| Months after go-live to the first early-indicator review / act | 6 (4 to 8) / 6 (5 to 8) |
+| Seeds where the early indicators reach review / act | 19 / 11 of 20 |
+| Months after go-live to the first matured calibration flag (seeds without one: 1) | 16 (14 to 17) |
+| Months with the grade-mix PSI not green | 0 in 20 seeds |
+| Seeds with channel in the scorecard / with its CSI not green every month | 7 / 7 of 20 |
 
 ## AI-written explanations
 

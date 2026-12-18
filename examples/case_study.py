@@ -8,6 +8,7 @@ section also reports on them (replayed, no API call).
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ from pdscore import report
 from pdscore.ai_eval import EvalReport, checker_sensitivity, evaluate, sample_cases
 from pdscore.llm import ReplayWriter, TemplateWriter
 from pdscore.model_card import model_card
+from pdscore.monitoring import monitor, monitoring_history, monitoring_markdown
 from pdscore.pipeline import Study, run_study, stability
 from pdscore.validation import Interval
 
@@ -353,6 +355,127 @@ def sql_section(study: Study) -> list[str]:
     ]
 
 
+def target_section(study: Study) -> list[str]:
+    ts = study.target
+    funnel = ts.funnel.select(
+        "step",
+        pl.col("rows").map_elements(lambda v: f"{v:,}", return_dtype=pl.String),
+        pl.col("share_of_applications").map_elements(pct, return_dtype=pl.String),
+        "why_rows_leave",
+    )
+    nr = ts.no_return.select(
+        "threshold",
+        pl.col("loans_reaching_by_mob").alias("loans reaching it by MOB 6"),
+        pl.col("went_on_to_90")
+        .map_elements(pct, return_dtype=pl.String)
+        .alias("went on to 90+ by MOB 12"),
+        pl.col("current_at_mob12")
+        .map_elements(pct, return_dtype=pl.String)
+        .alias("current again at MOB 12"),
+    )
+    mat = ts.maturity.filter(pl.col("mob").is_in([3, 4, 6, 9, 12])).select(
+        "mob",
+        pl.col("ever90").map_elements(pct, return_dtype=pl.String).alias("ever 90+"),
+        pl.col("share_of_12m_bads")
+        .map_elements(pct, return_dtype=pl.String)
+        .alias("share of the 12-month bads already seen"),
+        pl.col("monthly_hazard")
+        .map_elements(lambda v: pct(v, 2), return_dtype=pl.String)
+        .alias("monthly hazard of a first 90+"),
+    )
+    cmp_ = ts.comparison.select(
+        "definition",
+        pl.col("bad_rate_dev").map_elements(pct, return_dtype=pl.String).alias("bad rate (dev)"),
+        pl.col("bads_in_train").alias("bads in train"),
+        "variables",
+        pl.col("gini_oot_own").round(3).alias("OOT Gini on itself"),
+        pl.col("gini_oot_chosen").round(3).alias("OOT Gini on 90+ by MOB 12"),
+        pl.col("captures_chosen_bads")
+        .map_elements(lambda v: pct(v, 0), return_dtype=pl.String)
+        .alias("catches the 12-month 90+ bads"),
+    )
+    ind = ts.indeterminates
+    return [
+        "## Population and target",
+        "",
+        "Who enters the model, and why the bad is 90+ days within 12 months. Synthetic data: "
+        "the timing of default, the roll rates and the cures are assumptions of the "
+        "generator, so these tables show how the choice is made.",
+        "",
+        md_table(funnel),
+        "",
+        "**Where loans stop coming back.** Of the loans that first reached each threshold by "
+        "month on book 6:",
+        "",
+        md_table(nr),
+        "",
+        "**How long the window must be.**",
+        "",
+        md_table(mat),
+        "",
+        "**Five alternatives, each with the scorecard refitted on it.**",
+        "",
+        md_table(cmp_),
+        "",
+        f"**Indeterminates.** Loans that reached 30+ but never 90+ are "
+        f"{pct(ind.share_dev)} of development; {pct(ind.current_at_mob12, 0)} of them are "
+        f"current at MOB 12. Refitted without them, the out-of-time Gini on all loans is "
+        f"{ind.gini_excluded:.3f} against {ind.gini_kept:.3f} with them as goods, but "
+        f"{ind.gini_excluded_flattered:.3f} if measured without them too: the flattering "
+        f"number a development report would show. The mean PD over the observed bad rate in "
+        f"development goes from {ind.level_kept:.2f} to {ind.level_excluded:.2f}. They stay in, "
+        "as goods.",
+        "",
+    ]
+
+
+def monitoring_section(study: Study) -> list[str]:
+    hist = monitoring_history(study)
+    names = {
+        "psi_grade": "PSI grade",
+        "csi_max": "max CSI",
+        "gini_drop_points": "Gini drop",
+        "jeffreys_failing": "Jeffreys",
+        "early_breaches": "early indicators",
+        "hl_p_value": "Hosmer-Lemeshow",
+    }
+    shown = hist.select(
+        pl.col("as_of").dt.strftime("%Y-%m").alias("month"),
+        *(pl.col(k).alias(v) for k, v in names.items()),
+        "overall",
+    )
+    first_act = hist.filter(pl.col("early_breaches") == "act")["as_of"]
+    matured = hist.filter(
+        pl.col("jeffreys_failing").is_in(["review", "act"])
+        | pl.col("hl_p_value").is_in(["review", "act"])
+    )["as_of"]
+    first_line = (
+        f"The early indicators reach **act** in {first_act[0]:%Y-%m}"
+        if first_act.len()
+        else "The early indicators never reach act"
+    )
+    matured_line = (
+        f"the calibration tests on matured vintages first flag in {matured[0]:%Y-%m}."
+        if matured.len()
+        else "the calibration tests on matured vintages never flag."
+    )
+    return [
+        "## Monthly monitoring",
+        "",
+        "`pdscore monitor --as-of YYYY-MM` runs the report the credit team would read each "
+        "month after go-live (the first out-of-time vintage), using only what was known at "
+        "that month end. Status of each trigger, month by month:",
+        "",
+        md_table(shown),
+        "",
+        f"{first_line}; {matured_line} The stability checks stay green: in this downturn the "
+        "applicants look the same, they just pay worse, so a PSI-only monitor would miss it. "
+        "Example reports: [2025-01](monitoring/monitoring_2025-01.md) and "
+        "[2025-12](monitoring/monitoring_2025-12.md).",
+        "",
+    ]
+
+
 def impact_section(study: Study) -> list[str]:
     s = study.swap
     p = study.params
@@ -510,6 +633,9 @@ def stability_section(table: pl.DataFrame) -> list[str]:
     def p(col: str) -> str:
         return span(col, "{:.1%}")
 
+    def med(col: str) -> float:
+        return float(np.nanmedian(table[col].cast(pl.Float64).to_numpy()))
+
     n = table.height
     challengers = [c.removesuffix("_accepted") for c in table.columns if c.endswith("_accepted")]
     rows = [
@@ -630,7 +756,62 @@ def stability_section(table: pl.DataFrame) -> list[str]:
             f"{int((table['hl_p_oot'] >= 0.05).sum())} of {n} seeds",
         },
     ]
-    rows = rows + stat_rows + shap_rows
+    lifecycle_rows = [
+        {
+            "result": "Loans 30+ / 60+ days by MOB 6 that went on to 90+",
+            "median (min to max)": f"{span('roll_to_90_from_30', '{:.0%}')} / "
+            f"{span('roll_to_90_from_60', '{:.0%}')}",
+        },
+        {
+            "result": "12-month bads already seen at MOB 6",
+            "median (min to max)": span("mob6_share_of_bads", "{:.0%}"),
+        },
+        {
+            "result": "OOT Gini on the chosen target, scorecard fitted on ever 30+ / ever 90+ "
+            "by MOB 6 / chosen",
+            "median (min to max)": f"{med('target_ever30_m12_gini'):.3f} / "
+            f"{med('target_ever90_m6_gini'):.3f} / "
+            f"{med('target_ever90_m12_gini'):.3f}",
+        },
+        {
+            "result": "Indeterminates in development",
+            "median (min to max)": span("indeterminate_share", "{:.1%}"),
+        },
+        {
+            "result": "Gini flattered by measuring without the indeterminates",
+            "median (min to max)": span("indeterminate_flattery", "{:+.3f}"),
+        },
+        {
+            "result": "Mean PD over observed in development: indeterminates kept / dropped",
+            "median (min to max)": f"{med('indeterminate_level_kept'):.2f} / "
+            f"{med('indeterminate_level_dropped'):.2f}",
+        },
+        {
+            "result": "Months after go-live to the first early-indicator review / act",
+            "median (min to max)": f"{span('monitor_first_early_flag', '{:.0f}')} / "
+            f"{span('monitor_first_early_act', '{:.0f}')}",
+        },
+        {
+            "result": "Seeds where the early indicators reach review / act",
+            "median (min to max)": f"{int(table['monitor_first_early_flag'].is_not_null().sum())}"
+            f" / {int(table['monitor_first_early_act'].is_not_null().sum())} of {n}",
+        },
+        {
+            "result": "Months after go-live to the first matured calibration flag (seeds "
+            f"without one: {int(table['monitor_first_matured_flag'].is_null().sum())})",
+            "median (min to max)": span("monitor_first_matured_flag", "{:.0f}"),
+        },
+        {
+            "result": "Months with the grade-mix PSI not green",
+            "median (min to max)": f"{int(table['monitor_grade_psi_flags'].sum())} in {n} seeds",
+        },
+        {
+            "result": "Seeds with channel in the scorecard / with its CSI not green every month",
+            "median (min to max)": f"{int(table['channel_in_scorecard'].sum())} / "
+            f"{int((table['monitor_csi_flags'] == 18).sum())} of {n}",
+        },
+    ]
+    rows = rows + stat_rows + shap_rows + lifecycle_rows
     return [
         "## Stability across synthetic datasets",
         "",
@@ -698,6 +879,12 @@ def main() -> None:
     report.plot_explanations(study, IMG / "explanations.png")
     study.log.write(DOCS / "decisions.md")
     (DOCS / "model_card.md").write_text(model_card(study), encoding="utf-8")
+    mon = DOCS / "monitoring"
+    mon.mkdir(exist_ok=True)
+    for month in ("2025-01", "2025-12"):
+        y, m = (int(x) for x in month.split("-"))
+        text = monitoring_markdown(monitor(study, date(y, m, 1)))
+        (mon / f"monitoring_{month}.md").write_text(text, encoding="utf-8")
     table = stability()
     table.write_csv(DOCS / "stability.csv")
 
@@ -712,6 +899,7 @@ def main() -> None:
         "Full selection trail in [decisions.md](decisions.md).",
         "",
         *bottom_line_section(study, table),
+        *target_section(study),
         *metrics_section(study),
         *calibration_section(study),
         *portfolio_section(study),
@@ -721,6 +909,7 @@ def main() -> None:
         *sql_section(study),
         *impact_section(study),
         *backtest_section(study),
+        *monitoring_section(study),
         *stability_section(table),
         *ai_section(study),
     ]

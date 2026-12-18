@@ -52,6 +52,7 @@ from pdscore.provisions import (
     provision_table,
     summarize,
 )
+from pdscore.target import TargetStudy, target_study
 from pdscore.validation import (
     Interval,
     SampleMetrics,
@@ -123,6 +124,8 @@ class Study:
     hosmer_lemeshow: dict[str, HosmerLemeshow]
     #: Reason codes of the scorecard against TreeSHAP of the LightGBM challenger.
     explanations: ExplanationComparison | None
+    #: Population funnel, point of no return, maturity, alternative targets, indeterminates.
+    target: TargetStudy
     seed: int
     n: int
 
@@ -147,6 +150,36 @@ def run_study(
         "Target: 90+ days past due within 12 months on book",
         "Booked loans only (the only ones with an outcome); last 6 vintages held out of time.",
         f"train={split.train.height}, test={split.test.height}, oot={split.oot.height}",
+    )
+    ts = target_study(data, split)
+    nr = {r["threshold"]: r for r in ts.no_return.iter_rows(named=True)}
+    cmp_ = {r["target"]: r for r in ts.comparison.iter_rows(named=True)}
+    g_low, g_high = (
+        float(f(ts.comparison["gini_oot_chosen"].to_numpy())) for f in (np.min, np.max)
+    )
+    log.add(
+        "data",
+        "Why 90+ days and 12 months (five alternatives compared)",
+        "90 days is where few loans come back and it matches the default definition of the "
+        "provision and capital rules; 12 months matches the 12-month PD of stage 1. Shorter "
+        "windows miss bads still to come; looser thresholds add loans that cure.",
+        f"of loans 30+ by MOB 6, {nr['30+ days']['went_on_to_90']:.0%} reached 90+ "
+        f"(60+: {nr['60+ days']['went_on_to_90']:.0%}); a 6-month window catches "
+        f"{cmp_['ever90_m6']['captures_chosen_bads']:.0%} of the 12-month bads, 9 months "
+        f"{cmp_['ever90_m9']['captures_chosen_bads']:.0%}; out-of-time Gini on the chosen "
+        f"target ranges {g_low:.3f} to {g_high:.3f} across the six definitions",
+    )
+    ind = ts.indeterminates
+    log.add(
+        "data",
+        "Indeterminates (30-89 days, never 90+) kept as goods",
+        "The model scores every applicant in production, so it is developed on all of them. "
+        "Dropping the grey zone flatters the Gini on a sample without it and pushes the PD "
+        "above the observed rate.",
+        f"{ind.share_dev:.1%} of development, {ind.current_at_mob12:.0%} current at MOB 12; "
+        f"out-of-time Gini kept {ind.gini_kept:.3f}, dropped {ind.gini_excluded:.3f} "
+        f"({ind.gini_excluded_flattered:.3f} measured without them); PD over observed rate "
+        f"{ind.level_kept:.2f} kept, {ind.level_excluded:.2f} dropped",
     )
     model = build_model(split, log)
 
@@ -300,6 +333,7 @@ def run_study(
         glm=glm,
         hosmer_lemeshow=hl,
         explanations=explanations,
+        target=ts,
         seed=seed,
         n=n,
     )
@@ -311,6 +345,8 @@ def stability(seeds: tuple[int, ...] = (42, *range(1, 20)), n: int = 72_000) -> 
     One run is one draw. The headline numbers only mean something if they hold across
     draws, so this table reports each seed's results side by side.
     """
+    from pdscore.monitoring import monitoring_history
+
     rows = []
     for seed in seeds:
         st = run_study(n=n, seed=seed)
@@ -376,5 +412,38 @@ def stability(seeds: tuple[int, ...] = (42, *range(1, 20)), n: int = 72_000) -> 
             row["shap_main_in_top3"] = st.explanations.main_reason_in_top3
             row["shap_top3_overlap"] = st.explanations.top3_overlap
             row["shap_main_outside"] = st.explanations.main_driver_outside
+        ts = st.target
+        for r in ts.no_return.iter_rows(named=True):
+            row[f"roll_to_90_from_{r['threshold'].split('+')[0]}"] = r["went_on_to_90"]
+        for r in ts.comparison.iter_rows(named=True):
+            row[f"target_{r['target']}_gini"] = r["gini_oot_chosen"]
+            row[f"target_{r['target']}_captures"] = r["captures_chosen_bads"]
+        row["mob6_share_of_bads"] = ts.maturity.filter(pl.col("mob") == 6)["share_of_12m_bads"][0]
+        ind = ts.indeterminates
+        row["indeterminate_share"] = ind.share_dev
+        row["indeterminate_gini_gap"] = ind.gini_excluded - ind.gini_kept
+        row["indeterminate_flattery"] = ind.gini_excluded_flattered - ind.gini_excluded
+        row["indeterminate_level_kept"] = ind.level_kept
+        row["indeterminate_level_dropped"] = ind.level_excluded
+        hist = monitoring_history(st)
+        k = {c: hist[c].to_list() for c in hist.columns}
+
+        def first(flags: list[bool]) -> int | None:
+            return next((i for i, f in enumerate(flags) if f), None)
+
+        row["monitor_first_act"] = first([s == "act" for s in k["overall"]])
+        row["monitor_first_early_act"] = first([s == "act" for s in k["early_breaches"]])
+        row["monitor_first_matured_flag"] = first(
+            [
+                a in ("review", "act") or b in ("review", "act")
+                for a, b in zip(k["jeffreys_failing"], k["hl_p_value"], strict=True)
+            ]
+        )
+        row["monitor_first_early_flag"] = first(
+            [s != "ok" and s != "n/a" for s in k["early_breaches"]]
+        )
+        row["monitor_grade_psi_flags"] = sum(s != "ok" for s in k["psi_grade"])
+        row["monitor_csi_flags"] = sum(s != "ok" for s in k["csi_max"])
+        row["channel_in_scorecard"] = "channel" in st.model.scorecard.features
         rows.append(row)
     return pl.DataFrame(rows)

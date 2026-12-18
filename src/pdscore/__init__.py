@@ -1,9 +1,11 @@
 """Application PD scorecard, end to end.
 
-Monotonic WoE binning, a logistic scorecard with points, calibration to a central tendency,
+The target chosen against five alternatives, monotonic WoE binning, a logistic scorecard
+with points, calibration to a central tendency,
 out-of-time validation, statistical tests (GLM, Hosmer-Lemeshow), LightGBM, XGBoost and
 CatBoost challengers judged by a pre-registered rule, SHAP against reason codes, business
-impact, a generated model card, the target in SQL, MLflow tracking, and reason codes that
+impact, a generated model card, the target in SQL, MLflow tracking, a monthly monitoring
+report with triggers, and reason codes that
 an AI writer turns into plain language under a faithfulness check. All data are synthetic.
 """
 
@@ -26,8 +28,10 @@ from pdscore.impact import ImpactParams, pricing_table, strategy_curve, swap_set
 from pdscore.llm import ClaudeWriter, ReplayWriter, TemplateWriter
 from pdscore.model import PDModel, build_model
 from pdscore.model_card import model_card
+from pdscore.monitoring import MonitoringReport, monitor, monitoring_history
 from pdscore.pipeline import Study, run_study
 from pdscore.scorecard import Scaling, Scorecard, fit_scorecard
+from pdscore.target import TargetStudy, target_study
 
 __all__ = [
     "FEATURES",
@@ -48,12 +52,14 @@ __all__ = [
     "LegacyPolicy",
     "LightGBMChallenger",
     "MasterScale",
+    "MonitoringReport",
     "PDModel",
     "ReplayWriter",
     "Scaling",
     "Scorecard",
     "Split",
     "Study",
+    "TargetStudy",
     "TemplateWriter",
     "WrittenExplanation",
     "build_model",
@@ -68,6 +74,8 @@ __all__ = [
     "glm_report",
     "hosmer_lemeshow",
     "model_card",
+    "monitor",
+    "monitoring_history",
     "pricing_table",
     "run_challengers",
     "run_study",
@@ -75,7 +83,8 @@ __all__ = [
     "split_samples",
     "strategy_curve",
     "swap_set",
+    "target_study",
     "template_explanation",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

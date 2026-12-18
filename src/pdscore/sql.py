@@ -80,3 +80,9 @@ def vintage_curves(frame: pl.DataFrame) -> pl.DataFrame:
         query_text("vintage_curves"),
         {"applications": applications, "performance": performance},
     )
+
+
+def target_definitions(frame: pl.DataFrame) -> pl.DataFrame:
+    """The candidate targets of :mod:`pdscore.target`, one row per booked loan."""
+    _, performance = raw_tables(frame)
+    return _run(query_text("target_definitions"), {"performance": performance})

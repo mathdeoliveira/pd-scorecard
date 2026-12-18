@@ -1,10 +1,12 @@
-"""Command line: ``pdscore build``, ``pdscore explain`` and ``pdscore ai-eval``."""
+"""Command line: ``pdscore build``, ``pdscore monitor``, ``pdscore explain`` and
+``pdscore ai-eval``."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 import polars as pl
@@ -14,6 +16,7 @@ from pdscore.explain import decision_facts
 from pdscore.faithfulness import check
 from pdscore.llm import MODEL, ClaudeWriter, ReplayWriter, TemplateWriter, Writer
 from pdscore.model_card import model_card
+from pdscore.monitoring import monitor, monitoring_history, monitoring_markdown
 from pdscore.pipeline import Study, run_study
 
 RECORDS = Path("docs/ai/recorded")
@@ -85,6 +88,38 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def _month(text: str) -> date:
+    try:
+        year, month = (int(x) for x in text.split("-")[:2])
+        return date(year, month, 1)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected YYYY-MM, got {text!r}") from exc
+
+
+def cmd_monitor(args: argparse.Namespace) -> int:
+    study = run_study(n=args.n, seed=args.seed, with_challengers=False)
+    if args.history:
+        hist = monitoring_history(study)
+        with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
+            print(hist)
+        return 0
+    try:
+        report = monitor(study, args.as_of)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    text = monitoring_markdown(report)
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"monitoring_{args.as_of:%Y-%m}.md"
+        path.write_text(text, encoding="utf-8")
+        print(f"status {report.status}; wrote {path}")
+    else:
+        print(text)
+    return 0
+
+
 def cmd_explain(args: argparse.Namespace) -> int:
     study = run_study(n=args.n, seed=args.seed, with_challengers=False)
     row = study.data.filter(pl.col("application_id") == args.application_id)
@@ -146,6 +181,12 @@ def main(argv: list[str] | None = None) -> int:
         help='log the run to MLflow, e.g. "sqlite:///mlflow.db" (needs the tracking extra)',
     )
     b.set_defaults(func=cmd_build)
+
+    m = sub.add_parser("monitor", help="the monthly monitoring report of the live model")
+    m.add_argument("--as-of", type=_month, default=date(2025, 1, 1), help="month, YYYY-MM")
+    m.add_argument("--out", help="folder for monitoring_YYYY-MM.md")
+    m.add_argument("--history", action="store_true", help="every trigger, month by month")
+    m.set_defaults(func=cmd_monitor)
 
     for name, func, helptext in (
         ("explain", cmd_explain, "explain one decision"),

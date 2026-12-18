@@ -4,12 +4,13 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**An application PD model built the way a credit team needs it: target defined in SQL,
-validated out of time by vintage, tested as a GLM, judged against LightGBM, XGBoost and
-CatBoost, explained with reason codes and SHAP, priced, provisioned, backtested before and
-after on the portfolio metrics the market reads (FPD, Ever/Over 30-60-90, roll rates, PDD by
-stage), documented in a model card, tracked in MLflow, and explained in plain language by
-AI that is checked for every claim it makes.**
+**An application PD model built the way a credit team needs it: target chosen against five
+alternatives and defined in SQL, validated out of time by vintage, tested as a GLM, judged
+against LightGBM, XGBoost and CatBoost, explained with reason codes and SHAP, priced,
+provisioned, backtested before and after on the portfolio metrics the market reads (FPD,
+Ever/Over 30-60-90, roll rates, PDD by stage), documented in a model card, tracked in
+MLflow, monitored month by month against pre-set triggers, and explained in plain language
+by AI that is checked for every claim it makes.**
 
 A probability-of-default model is only worth what it changes in the business: who gets
 approved, at what price, with how much provision. This repository builds a scorecard end to
@@ -18,21 +19,24 @@ the market is actually using it today: turning the model's reason codes into exp
 with a faithfulness check in front of every answer.
 
 > 🇧🇷 **Resumo em português.** Modelo de PD de concessão (scorecard) de ponta a ponta, com
-> dados **sintéticos** de empréstimo pessoal: binning monotônico com WoE/IV, regressão
-> logística em pontos, calibração ancorada na tendência central, validação fora do tempo
-> (Gini, KS, teste de Jeffreys, PSI), leitura estatística do scorecard como GLM no
-> statsmodels (Wald, razão de verossimilhança, VIF, Hosmer-Lemeshow), desafiantes LightGBM,
-> XGBoost e CatBoost com monotonicidade, julgados por uma regra fixada antes, SHAP comparado
-> aos motivos do scorecard, target e curvas de safra também em SQL (DuckDB), model card
-> gerado a cada versão, rastreio no MLflow com teste de paridade do modelo servido, impacto no negócio (swap set, curva de estratégia, corte por custo contra
-> corte no KS, preço por rating), métricas de carteira (FPD, Ever e Over 30/60/90 por MOB,
-> curvas de safra, roll rate como cadeia de Markov), PDD por estágio no espírito da
-> Res. CMN 4.966, backtest de antes e depois do modelo nesses indicadores (contra o bureau
-> com o mesmo volume), alerta precoce por safra, PD calibrada contra recalibrada, expectativa
-> para as próximas safras, segmentos de política explicáveis e
-> explicações escritas por IA (Claude) a partir dos motivos do próprio modelo, com um
-> verificador de fidelidade testado com erros plantados. Nenhum número vem de uma
-> instituição real.
+> dados **sintéticos** de empréstimo pessoal: público e target escolhidos com evidência
+> (ponto de não retorno do atraso, maturação, cinco definições alternativas e
+> indeterminados), binning monotônico com WoE/IV, regressão logística em pontos, calibração
+> ancorada na tendência central, validação fora do tempo (Gini, KS, teste de Jeffreys, PSI),
+> leitura estatística do scorecard como GLM no statsmodels (Wald, razão de verossimilhança,
+> VIF, Hosmer-Lemeshow), desafiantes LightGBM, XGBoost e CatBoost com monotonicidade,
+> julgados por uma regra fixada antes, SHAP comparado aos motivos do scorecard, target e
+> curvas de safra também em SQL (DuckDB), model card gerado a cada versão, relatório mensal
+> de monitoramento com gatilhos (PSI, CSI, indicadores precoces, Gini e calibração),
+> rastreio no MLflow com teste de paridade do modelo servido, impacto no negócio (swap set,
+> curva de estratégia, corte por custo contra corte no KS, preço por rating), métricas de
+> carteira (FPD, Ever e Over 30/60/90 por MOB, curvas de safra, roll rate como cadeia de
+> Markov), PDD por estágio no espírito da Res. CMN 4.966, backtest de antes e depois do
+> modelo nesses indicadores (contra o bureau com o mesmo volume), alerta precoce por safra,
+> PD calibrada contra recalibrada, expectativa para as próximas safras, segmentos de
+> política explicáveis e explicações escritas por IA (Claude) a partir dos motivos do
+> próprio modelo, com um verificador de fidelidade testado com erros plantados. Nenhum
+> número vem de uma instituição real.
 >
 > **O resultado (simulação, mediana de 20 bases sintéticas):** com a mesma inadimplência da
 > política de referência, o modelo aprova 88% em vez de 80% e gera 9% mais resultado; com o mesmo volume,
@@ -68,23 +72,52 @@ data, only 2 do.
 
 ![strategy curve](docs/img/strategy_curve.png)
 
-## What this project shows
+## The model life cycle
 
-The full life cycle of a credit risk model, each step in code you can run and test.
+Every step of a credit risk model, with the decision taken, the evidence behind it and the
+code that does it. Numbers are medians of 20 synthetic datasets; the findings are in
+[Results](#results-synthetic-data).
 
-| Step | How it is done here | Where |
-|---|---|---|
-| Population and target | Booked loans, ever 90+ by month 12; target and vintage curves also written in SQL (CTEs, window functions) | `data`, `sql/*.sql` |
-| Feature engineering | Monotonic binning, WoE and IV, correlation and sign checks, every drop logged | `binning`, `scorecard`, `docs/decisions.md` |
-| Training | Logistic scorecard with points; LightGBM, XGBoost, CatBoost and scikit-learn challengers | `scorecard`, `challengers` |
-| Statistics | GLM with Wald and likelihood-ratio tests, VIF; Hosmer-Lemeshow, Jeffreys, paired bootstrap | `glm`, `validation` |
-| Out-of-time validation by vintage | Last 6 vintages held out; Gini, KS and calibration vintage by vintage | `validation`, `pipeline` |
-| Calibration | Platt, anchored to the central tendency; re-calibration from the early read | `calibration`, `backtest` |
-| Explanation for Risk, Policy and audit | Reason codes; SHAP against reason codes; AI-written text under a faithfulness check | `explain`, `explainability`, `faithfulness` |
-| Documentation per version | Generated model card and decision log | `docs/model_card.md` |
-| Monitoring | PSI, Gini by vintage, early warning on FPD and Ever30, segment PSI | `validation`, `backtest`, `policy` |
-| Policy impact before the change | Swap set, cut-off by cost, backtest before and after, policy segments | `impact`, `backtest`, `policy` |
-| Productization | MLflow runs and pyfunc model with serving parity; CI with ruff, strict mypy and pytest | `tracking`, `.github/workflows` |
+**1. Population and target.** Booked loans with the whole 12-month window observed; the bad
+is 90+ days past due by month on book 12. Of the loans 30+ days late by month 6, 80% went on
+to 90+; of those 60+ late, 92%. That makes 90 days the point where few loans come back, and
+it is also the default definition of the provision and capital rules. A 6-month window
+would see only half of the 12-month bads. Five alternative targets were fitted and compared,
+and the loans 30-89 days late that never reach 90+ stay in as goods.
+Finding 13 · `target`, `sql/target_definitions.sql`
+
+**2. Variables.** Monotonic binning with WoE and IV; variables are dropped for low IV, for
+correlation above 0.6 or for a flipped sign, and every drop is logged with its evidence.
+`binning`, `scorecard`, [decision log](docs/decisions.md)
+
+**3. Training.** A logistic scorecard in points, against six challengers (LightGBM, XGBoost,
+CatBoost, two scikit-learn boostings and a logistic on raw variables), judged by a rule
+written before any of them was scored. Finding 3 · `scorecard`,
+`challengers`
+
+**4. Out-of-time validation by vintage.** The last 6 vintages are held out. The Gini is 0.34
+against 0.26 for the bureau score alone, with the gain's interval above zero in 20 of 20
+datasets, read vintage by vintage, plus the GLM tests (Wald, likelihood ratio, VIF).
+Findings 1 and 11 · `validation`, `glm`
+
+**5. Calibration.** Platt scaling anchored to the central tendency, tested grade by grade
+with Jeffreys and by decile with Hosmer-Lemeshow. In the downturn the PD runs low; the
+early read re-calibrates it before the target matures. Findings 2 and 9 · `calibration`,
+`backtest`
+
+**6. Explanation.** Reason codes from the points; SHAP of the LightGBM challenger agrees on
+the main reason in 93% of the declines; AI-written text checked claim by claim. Finding 12 ·
+`explain`, `explainability`, `faithfulness`
+
+**7. Monitoring.** A monthly report (`pdscore monitor --as-of YYYY-MM`) with PSI, CSI, early
+indicators of the live vintages, Gini and calibration, each against the triggers of the
+model card. The early indicators flag the downturn months before the calibration tests on
+matured vintages can. Finding 14 · `monitoring`
+
+**8. Documentation and production.** A model card and a decision log generated with every
+version; MLflow runs with the challengers nested and a pyfunc model that is reloaded and
+scores with zero difference; CI with ruff, strict mypy and 96 tests. `model_card`,
+`tracking`, `.github/workflows`
 
 Stack: Python, Polars (pandas at the library edges), NumPy, SciPy, scikit-learn,
 statsmodels, LightGBM, XGBoost, CatBoost, SQL on DuckDB, MLflow, matplotlib, Streamlit and
@@ -94,6 +127,7 @@ the Anthropic API.
 
 | Question | Where | CLI |
 |---|---|---|
+| Who enters the model, and why is the bad 90+ days within 12 months? | `target_study`, `sql/target_definitions.sql` | `examples/case_study.py` |
 | Which variables earn a place, and why were the others dropped? | `fit_scorecard`, decision log | `pdscore build --out out` |
 | Does the model order risk out of time, better than the bureau score alone? | `validation`, paired bootstrap | `pdscore build` |
 | Is the PD at the right level, grade by grade? | `calibration_table` (Jeffreys test) | `pdscore build` |
@@ -109,6 +143,7 @@ the Anthropic API.
 | Would the early indicators have warned before the target matured? | `early_warning` | `examples/case_study.py` |
 | Calibrated or re-calibrated PD: which level, for which use? | `pd_versions`, `recalibrate` | `examples/case_study.py` |
 | What should the next vintages show, and when to raise the alarm? | `expectation_table` | `examples/case_study.py` |
+| What does the monthly monitoring report say, and which trigger fired? | `monitor`, `monitoring_history` | `pdscore monitor --as-of 2025-01` |
 | How does the score become readable policy rules? | `policy.fit_policy_tree` | `examples/case_study.py` |
 | Do the conclusions hold on other datasets? | `stability` | `examples/case_study.py` |
 | Why was this applicant declined, in words they can read? | `decision_facts` + writers | `pdscore explain APP-000042` |
@@ -126,6 +161,8 @@ uv sync                                     # or: pip install -e ".[plots,ai,sql
 
 uv run pdscore build --out out              # fit, validate, challengers, impact, model card
 uv run pdscore build --mlflow sqlite:///mlflow.db   # same, logged to MLflow
+uv run pdscore monitor --as-of 2025-01      # the monthly monitoring report of that month
+uv run pdscore monitor --history            # every trigger, month by month from go-live
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db  # browse runs and the logged model
 uv run pdscore explain APP-000042 --lang pt-BR
 uv run pdscore ai-eval                      # faithfulness of the template writer
@@ -272,6 +309,30 @@ Explaining a boosting model was not the obstacle here; its gain was.
 
 ![SHAP against points](docs/img/explanations.png)
 
+**13. The target is a decision, and it has evidence.** Of the loans 30+ days late by month
+on book 6, 80% (78% to 82%) went on to 90+ by month 12; of those 60+ late, 92%. A 6-month
+window would have seen 50% of the 12-month bads, a 9-month one 81%. Refitted on each
+of five alternative targets, the scorecard ranks the chosen one about as well (out-of-time
+Gini 0.340 fitted on 90+ by month 12, 0.340 on 30+, 0.333 on 90+ by month 6, medians): the
+Gini does not choose the target, the cure rates and the window do. Indeterminates (30-89
+days, never 90+) are 3.5% of development. Dropping them would flatter the Gini by 0.013 on
+a sample without them and push the mean PD 5% above the observed rate of the population the
+model scores, so they stay in as goods. Synthetic caveat: the timing of default and the
+cures are assumptions of the generator.
+
+**14. The monthly report sees the downturn ten months before the calibration tests.** Run
+month by month from go-live, using only what was known at each month end, the early
+indicators (FPD30 and Ever30 at month 3) first flag a review 6 months after go-live (4 to
+8), in 19 of 20 datasets; in 11 of them they reach act, two vintages in a row above the
+band, also by month 6 (5 to 8). The Jeffreys and Hosmer-Lemeshow tests on matured vintages
+first flag at month 16 (14 to 17), and in one dataset never. The grade-mix PSI stays green
+in every month of all 20 datasets: the applicants look the same, they just pay worse, so a
+monitor built on PSI alone would miss this downturn. Where the scorecard keeps the sales
+channel (7 of 20 datasets), its CSI is in review every month, because the digital share
+grows over time: a real shift in the population, caught.
+Example reports: [2025-01](docs/monitoring/monitoring_2025-01.md) and
+[2025-12](docs/monitoring/monitoring_2025-12.md).
+
 Every number above also goes into the [model card](docs/model_card.md), regenerated with
 each version, and into the MLflow run when the build is logged.
 
@@ -310,6 +371,11 @@ uv run pdscore ai-eval --writer replay --lang pt-BR                  # re-checks
 
 ## How it works
 
+- **Target.** Ever 90+ days past due by month on book 12, on booked loans with the whole
+  window observed. Five alternatives (ever 30+ and 60+ by MOB 12, ever 90+ by MOB 6 and 9,
+  over 90+ at MOB 12) are each fitted with the same scorecard and compared out of time;
+  loans 30-89 days late that never reach 90+ (indeterminates) are kept as goods, and the
+  study refits without them to show what dropping them would do.
 - **Binning.** Numeric features start from 20 quantile bins; adjacent bins merge until the
   bad rate is monotonic and every bin holds 5% of the sample. Missing values get their own
   bin. WoE is `ln(%goods / %bads)` with light smoothing.
@@ -331,6 +397,13 @@ uv run pdscore ai-eval --writer replay --lang pt-BR                  # re-checks
   sees all 15 candidate variables, stops early on a slice of train only, and is
   recalibrated the same way as the champion. The acceptance rule is written to the decision
   log before any challenger is scored.
+- **Monitoring.** The model goes live at the first out-of-time vintage. For each month the
+  report reads only what was known at that month end: PSI of the grade mix and CSI of each
+  variable on the month's applicants (bins from development), FPD30, Ever30 at MOB 3 and 6
+  and Ever90 at MOB 12 of every readable live vintage against the rate card's expected level
+  and a 95% band, Gini on the three latest readable vintages (counted in the trigger only
+  with 100 events or more), and Jeffreys and Hosmer-Lemeshow once a live vintage reaches
+  MOB 12. Each check ends in ok, review or act, at the levels of the model card.
 - **SHAP against reason codes.** TreeSHAP values of the monotonic LightGBM (computed by
   LightGBM, checked to add up to the log-odds) against the scorecard's points in log-odds:
   global importance by variable and, for each out-of-time decline, whether the two models
@@ -390,7 +463,7 @@ parameter is made up.
 
 ```bash
 uv sync
-uv run pytest            # 88 tests, ~98% coverage, no network
+uv run pytest            # 96 tests, ~98% coverage, no network
 uv run ruff check . && uv run ruff format --check .
 uv run mypy              # strict
 uv run pre-commit install
@@ -411,6 +484,14 @@ uv run pre-commit install
   needs reject inference or a controlled test. Development vintages are in-sample.
 - The early-read re-calibration assumes the Ever30-at-MOB-3 ratio carries to the 12-month
   target. In these synthetic data it does; in a real portfolio, check it vintage by vintage.
+- The target study runs on the generator's assumptions: when loans default, how they roll
+  and how many cure are made up. It shows how the definition is chosen; on a real portfolio
+  these tables decide it.
+- The application variables arrive ready at the decision date. Building them from raw
+  bureau, account or transaction history (time windows, trends, worst delinquency) is not
+  covered here.
+- The synthetic data stop booking at the last vintage, so in the later monitoring months
+  the stability checks reuse the last month with applications.
 - The SHAP comparison covers one challenger (LightGBM). SHAP explains the model, not the
   world: with correlated variables it splits the credit between them, so it is read as a
   ranking of reasons, not as causal effects.

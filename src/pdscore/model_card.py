@@ -21,7 +21,12 @@ from pdscore.pipeline import Study
 #: Monitoring triggers used in this project (illustrative, to be set by each lender).
 TRIGGERS: tuple[tuple[str, str, str], ...] = (
     ("PSI of the grade mix, development vs month", "above 0.10", "above 0.25"),
-    ("Out-of-time Gini, rolling 3 vintages", "5 points below development", "10 points below"),
+    ("PSI of each scorecard variable (CSI)", "above 0.10", "above 0.25"),
+    (
+        "Gini, 3 latest readable vintages with 100+ events",
+        "5 points below development",
+        "10 points below",
+    ),
     ("Grades failing the Jeffreys test", "2 grades", "3 grades or more"),
     ("Early indicators (FPD30, Ever30 at MOB 3) vs expected band", "1 vintage above", "2 in a row"),
     ("Hosmer-Lemeshow p-value on the latest matured vintages", "below 0.05", "below 0.01"),
@@ -49,6 +54,11 @@ def model_card(study: Study, generated: date | None = None) -> str:
     """Markdown model card for the model in ``study``."""
     sc = study.model.scorecard
     split = study.split
+    ts = study.target
+    nr = {r["threshold"]: r["went_on_to_90"] for r in ts.no_return.iter_rows(named=True)}
+    nr30, nr60 = nr["30+ days"], nr["60+ days"]
+    cap = {r["target"]: r["captures_chosen_bads"] for r in ts.comparison.iter_rows(named=True)}
+    cap6, cap9 = cap["ever90_m6"], cap["ever90_m9"]
     cal = study.calibration_oot
     failing = cal.filter(~pl.col("passes"))["grade"].to_list()
     glm = study.glm.coefficients
@@ -116,11 +126,35 @@ def model_card(study: Study, generated: date | None = None) -> str:
         ),
         "",
         "- **Target:** 90+ days past due at any month end up to month 12 on book (ever 90 at "
-        "MOB 12). The same definition is written in SQL in `pdscore/sql/modeling_table.sql`.",
+        "MOB 12). The same definition is written in SQL in `pdscore/sql/modeling_table.sql`; "
+        "the alternatives below in `pdscore/sql/target_definitions.sql`.",
+        f"- **Why 90 days:** of the loans 30+ days late by MOB 6, {nr30:.0%} reached 90+ "
+        f"within 12 months (60+: {nr60:.0%}); 90 days is also the default definition of the "
+        "provision and capital rules.",
+        f"- **Why 12 months:** a 6-month window catches {cap6:.0%} of the 12-month bads and a "
+        f"9-month one {cap9:.0%}; 12 months matches the 12-month PD of stage 1.",
+        f"- **Indeterminates** (30-89 days, never 90+, {ts.indeterminates.share_dev:.1%} of "
+        "development) are kept as goods: the model scores every applicant.",
         "- **Population:** booked loans only, the only ones with an outcome. Applications the "
         "legacy policy declined have no performance (no reject inference in this version).",
         "- **Split:** the last 6 vintages are out of time; the rest is split at random, 70% "
         "train and 30% test.",
+        "",
+        "Alternative targets, each with the scorecard refitted on it (out of time):",
+        "",
+        *_table(
+            ["Target", "Bad rate (dev)", "Bads in train", "Gini on itself", "Gini on chosen"],
+            [
+                [
+                    r["definition"],
+                    _pct(r["bad_rate_dev"]),
+                    f"{r['bads_in_train']:,}",
+                    f"{r['gini_oot_own']:.3f}",
+                    f"{r['gini_oot_chosen']:.3f}",
+                ]
+                for r in ts.comparison.iter_rows(named=True)
+            ],
+        ),
         "",
         "## 4. Variables and statistical tests",
         "",
@@ -217,6 +251,10 @@ def model_card(study: Study, generated: date | None = None) -> str:
         "- Economics in the impact study are illustrative (LGD 60%, net margin 20%).",
         "",
         "## 9. Monitoring plan",
+        "",
+        "Run monthly with `pdscore monitor --as-of YYYY-MM`: stability, early indicators of the "
+        "live vintages, Gini on the latest readable vintages and calibration on the matured "
+        "ones, each against these levels.",
         "",
         *_table(
             ["Indicator", "Review", "Act (re-calibrate or redevelop)"], [list(t) for t in TRIGGERS]

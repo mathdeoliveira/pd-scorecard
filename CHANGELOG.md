@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0 (2026-12)
+
+- Population and target study (`pdscore.target`): population funnel from applications to
+  the modeling sample, point of no return (how many loans 30+, 60+ and 90+ go on to 90+),
+  maturity curve and monthly hazard, five alternative targets with the scorecard refitted on
+  each, and the indeterminates test. The candidate targets are also written in SQL
+  (`sql/target_definitions.sql`) and tested against Python. Two new decisions in the log.
+- Monthly monitoring report (`pdscore.monitoring`, `pdscore monitor --as-of YYYY-MM`):
+  PSI of the grade mix and CSI of every variable on the month's applicants, early indicators
+  of the live vintages against the expected band, Gini on the latest readable vintages,
+  Jeffreys and Hosmer-Lemeshow on the matured ones, and each trigger of the model card with a
+  status. `--history` shows every trigger month by month from go-live.
+- Model card: why 90 days and 12 months, the alternatives table, the CSI trigger and how to
+  run the monitoring.
+- README organized by the model life cycle.
+
 ## 0.2.0 (2026-12)
 
 - Challengers: LightGBM, XGBoost and CatBoost with monotonic constraints from the binning,

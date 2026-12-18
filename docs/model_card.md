@@ -1,4 +1,4 @@
-# Model card: application PD scorecard, version 0.2.0
+# Model card: application PD scorecard, version 0.3.0
 
 Generated from the study on 2026-12-17, synthetic dataset seed 42 (72,000 applications). Every number below comes from synthetic data and illustrates the method; none describes a real lender.
 
@@ -26,9 +26,23 @@ Generated from the study on 2026-12-17, synthetic dataset seed 42 (72,000 applic
 | test | 8,153 | 2023-01-01 to 2024-06-01 | 8.5% |
 | out of time | 8,943 | 2024-07-01 to 2024-12-01 | 10.7% |
 
-- **Target:** 90+ days past due at any month end up to month 12 on book (ever 90 at MOB 12). The same definition is written in SQL in `pdscore/sql/modeling_table.sql`.
+- **Target:** 90+ days past due at any month end up to month 12 on book (ever 90 at MOB 12). The same definition is written in SQL in `pdscore/sql/modeling_table.sql`; the alternatives below in `pdscore/sql/target_definitions.sql`.
+- **Why 90 days:** of the loans 30+ days late by MOB 6, 79% reached 90+ within 12 months (60+: 92%); 90 days is also the default definition of the provision and capital rules.
+- **Why 12 months:** a 6-month window catches 52% of the 12-month bads and a 9-month one 80%; 12 months matches the 12-month PD of stage 1.
+- **Indeterminates** (30-89 days, never 90+, 3.6% of development) are kept as goods: the model scores every applicant.
 - **Population:** booked loans only, the only ones with an outcome. Applications the legacy policy declined have no performance (no reject inference in this version).
 - **Split:** the last 6 vintages are out of time; the rest is split at random, 70% train and 30% test.
+
+Alternative targets, each with the scorecard refitted on it (out of time):
+
+| Target | Bad rate (dev) | Bads in train | Gini on itself | Gini on chosen |
+|---|---|---|---|---|
+| ever 30+ by MOB 12 | 12.0% | 2,304 | 0.324 | 0.315 |
+| ever 60+ by MOB 12 | 9.8% | 1,863 | 0.320 | 0.317 |
+| ever 90+ by MOB 6 | 4.4% | 837 | 0.285 | 0.299 |
+| ever 90+ by MOB 9 | 6.8% | 1,292 | 0.304 | 0.319 |
+| ever 90+ by MOB 12 | 8.4% | 1,609 | 0.307 | 0.307 |
+| over 90+ by MOB 12 | 6.8% | 1,292 | 0.308 | 0.322 |
 
 ## 4. Variables and statistical tests
 
@@ -86,10 +100,13 @@ Acceptance rule fixed before scoring: OOT Gini gain and OOT log-loss gain, both 
 
 ## 9. Monitoring plan
 
+Run monthly with `pdscore monitor --as-of YYYY-MM`: stability, early indicators of the live vintages, Gini on the latest readable vintages and calibration on the matured ones, each against these levels.
+
 | Indicator | Review | Act (re-calibrate or redevelop) |
 |---|---|---|
 | PSI of the grade mix, development vs month | above 0.10 | above 0.25 |
-| Out-of-time Gini, rolling 3 vintages | 5 points below development | 10 points below |
+| PSI of each scorecard variable (CSI) | above 0.10 | above 0.25 |
+| Gini, 3 latest readable vintages with 100+ events | 5 points below development | 10 points below |
 | Grades failing the Jeffreys test | 2 grades | 3 grades or more |
 | Early indicators (FPD30, Ever30 at MOB 3) vs expected band | 1 vintage above | 2 in a row |
 | Hosmer-Lemeshow p-value on the latest matured vintages | below 0.05 | below 0.01 |
